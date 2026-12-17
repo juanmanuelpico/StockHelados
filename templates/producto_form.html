@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% set p = producto %}
+{% block title %}{{ 'Editar producto' if p else 'Nuevo producto' }}{% endblock %}
+
+{% block content %}
+  <form method="post" class="space-y-4" id="form-producto">
+
+    <div class="bg-white rounded-2xl shadow-sm p-4 space-y-4">
+      <h2 class="font-bold text-lg">{{ '✏️ Editar producto' if p else '🆕 Nuevo producto' }}</h2>
+
+      <label class="block">
+        <span class="text-sm font-semibold text-slate-600">Nombre *</span>
+        <input name="nombre" required value="{{ p.nombre if p else '' }}"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-sky-400"
+               placeholder="Palito de agua Limón Grido">
+      </label>
+
+      <!-- Catálogos con alta rápida -->
+      {% for clave, etiqueta, seleccion in [
+          ('categoria', 'Categoría', p.categoria_id if p else None),
+          ('marca', 'Marca', p.marca_id if p else None),
+          ('sabor', 'Sabor', p.sabor_id if p else None)
+      ] %}
+      <div>
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-semibold text-slate-600">{{ etiqueta }}</span>
+          <button type="button" onclick="toggleNuevo('{{ clave }}')"
+                  class="text-sky-600 text-sm font-bold">+ {{ etiqueta|lower }}</button>
+        </div>
+        <select name="{{ clave }}_id"
+                class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base focus:outline-none focus:ring-2 focus:ring-sky-400">
+          <option value="">— Sin {{ etiqueta|lower }} —</option>
+          {% for op in selects[clave ~ 's'] %}
+            <option value="{{ op.id }}" {{ 'selected' if seleccion == op.id }}>{{ op.nombre }}</option>
+          {% endfor %}
+        </select>
+        <div id="nuevo-{{ clave }}" class="hidden mt-2 flex gap-2">
+          <input name="{{ clave }}_nueva" placeholder="Nombre de {{ etiqueta|lower }} nueva"
+                 class="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-base">
+          <span class="self-center text-xs text-slate-400">seleccioná<br>"— Sin —"</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="bg-white rounded-2xl shadow-sm p-4 space-y-4">
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block">
+          <span class="text-sm font-semibold text-slate-600">Precio costo *</span>
+          <input name="precio_costo" inputmode="decimal" step="0.01" min="0" type="number" required
+                 value="{{ '%.2f'|format(p.precio_costo) if p else '' }}"
+                 class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" placeholder="0,00">
+        </label>
+        <label class="block">
+          <span class="text-sm font-semibold text-slate-600">Precio venta *</span>
+          <input name="precio_venta" inputmode="decimal" step="0.01" min="0" type="number" required
+                 value="{{ '%.2f'|format(p.precio_venta) if p else '' }}"
+                 class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" placeholder="0,00">
+        </label>
+      </div>
+
+      {% if not p %}
+      <label class="block">
+        <span class="text-sm font-semibold text-slate-600">Stock inicial</span>
+        <input name="stock_inicial" inputmode="numeric" min="0" type="number"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" placeholder="0">
+        <span class="text-xs text-slate-400">Se registra como ingreso con el precio de costo.</span>
+      </label>
+      {% endif %}
+
+      <label class="block">
+        <span class="text-sm font-semibold text-slate-600">Umbral mínimo (alerta de stock bajo)</span>
+        <input name="umbral_minimo" inputmode="numeric" min="0" type="number"
+               value="{{ p.umbral_minimo if p and p.umbral_minimo is not none else '' }}"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" placeholder="vacío = sin alerta">
+      </label>
+
+      {% if p %}
+      <label class="flex items-center gap-3">
+        <input type="checkbox" name="activo" {{ 'checked' if p.activo }}
+               class="w-6 h-6 rounded accent-sky-500">
+        <span class="text-sm font-semibold text-slate-600">Producto activo</span>
+      </label>
+      {% endif %}
+    </div>
+
+    <button class="w-full rounded-2xl bg-sky-500 text-white text-lg font-bold py-4 active:bg-sky-600 shadow">
+      {{ 'Guardar cambios' if p else 'Crear producto' }}
+    </button>
+    <a href="{{ url_for('productos') }}" class="block text-center text-slate-500 font-semibold py-2">Cancelar</a>
+  </form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function toggleNuevo(clave) {
+    const el = document.getElementById('nuevo-' + clave);
+    el.classList.toggle('hidden');
+    if (!el.classList.contains('hidden')) {
+      el.querySelector('input').focus();
+      // Para usar la alta rápida, dejar el select en "— Sin —"
+      const sel = document.querySelector(`select[name="${clave}_id"]`);
+      sel.value = '';
+    }
+  }
+</script>
+{% endblock %}

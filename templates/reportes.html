@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Reportes{% endblock %}
+{% set s = selects %}
+
+{% block content %}
+  <h2 class="font-bold text-lg mb-3">📊 Reportes</h2>
+
+  <!-- Filtros -->
+  <form method="get" class="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+    <div class="grid grid-cols-2 gap-3">
+      <label class="block">
+        <span class="text-xs font-semibold text-slate-500">Desde</span>
+        <input name="desde" type="date" value="{{ f.desde }}"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base">
+      </label>
+      <label class="block">
+        <span class="text-xs font-semibold text-slate-500">Hasta</span>
+        <input name="hasta" type="date" value="{{ f.hasta }}"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base">
+      </label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <select name="categoria_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+        <option value="">Categoría: todas</option>
+        {% for c in s.categorias %}
+          <option value="{{ c.id }}" {{ 'selected' if f.categoria_id == c.id }}>{{ c.nombre }}</option>
+        {% endfor %}
+      </select>
+      <select name="marca_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+        <option value="">Marca: todas</option>
+        {% for m in s.marcas %}
+          <option value="{{ m.id }}" {{ 'selected' if f.marca_id == m.id }}>{{ m.nombre }}</option>
+        {% endfor %}
+      </select>
+      <select name="sabor_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+        <option value="">Sabor: todos</option>
+        {% for sb in s.sabores %}
+          <option value="{{ sb.id }}" {{ 'selected' if f.sabor_id == sb.id }}>{{ sb.nombre }}</option>
+        {% endfor %}
+      </select>
+      <select name="producto_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+        <option value="">Producto: todos</option>
+        {% for p in productos %}
+          <option value="{{ p.id }}" {{ 'selected' if f.producto_id == p.id }}>{{ p.nombre }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="flex gap-2">
+      <button class="flex-1 rounded-xl bg-sky-500 text-white font-bold py-3 active:bg-sky-600">Aplicar</button>
+      <a href="{{ url_for('reportes') }}" class="flex-1 text-center rounded-xl bg-slate-200 text-slate-600 font-bold py-3">Limpiar</a>
+    </div>
+  </form>
+
+  <!-- Métricas -->
+  <div class="grid grid-cols-3 gap-2 mt-4">
+    <div class="bg-white rounded-2xl shadow-sm p-3 text-center">
+      <div class="text-lg font-extrabold text-sky-600 leading-tight">{{ metricas.ventas_totales|money }}</div>
+      <div class="text-[11px] text-slate-500">Ventas totales</div>
+    </div>
+    <div class="bg-white rounded-2xl shadow-sm p-3 text-center">
+      <div class="text-lg font-extrabold">{{ metricas.unidades }}</div>
+      <div class="text-[11px] text-slate-500">Unidades vendidas</div>
+    </div>
+    <div class="bg-white rounded-2xl shadow-sm p-3 text-center">
+      <div class="text-lg font-extrabold text-emerald-600">{{ metricas.ganancia|money }}</div>
+      <div class="text-[11px] text-slate-500">Ganancia est.</div>
+    </div>
+  </div>
+
+  <!-- Ranking por producto -->
+  <div class="bg-white rounded-2xl shadow-sm p-4 mt-4">
+    <h3 class="font-bold mb-2">🏆 Más vendidos</h3>
+    {% if not ranking %}
+      <p class="text-sm text-slate-400">Sin ventas en el período.</p>
+    {% endif %}
+    <ul class="divide-y divide-slate-100">
+      {% for r in ranking %}
+        <li class="py-2.5 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-sm font-semibold truncate">{{ r.nombre }}</div>
+            <div class="text-xs text-slate-500">{{ r.facturado|money }} · ganancia {{ r.ganancia|money }}</div>
+          </div>
+          <span class="shrink-0 rounded-full bg-sky-100 text-sky-700 font-bold px-3 py-1 text-sm">{{ r.unidades }} u.</span>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <!-- Movimientos del período -->
+  <div class="bg-white rounded-2xl shadow-sm p-4 mt-4">
+    <h3 class="font-bold mb-2">🔄 Movimientos del período</h3>
+    {% if movimientos %}
+      <ul class="space-y-2">
+        {% for m in movimientos %}
+          <li class="flex justify-between text-sm">
+            <span class="font-semibold
+                {{ 'text-emerald-600' if m.tipo == 'INGRESO' else 'text-amber-600' }}">
+              {{ m.tipo }} <span class="text-slate-400 font-normal">({{ m.operaciones }} ops)</span>
+            </span>
+            <span>{{ m.unidades }} unidades</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-sm text-slate-400">Sin ingresos ni ajustes en el período.</p>
+    {% endif %}
+  </div>
+
+  <!-- Últimas ventas -->
+  <div class="bg-white rounded-2xl shadow-sm p-4 mt-4">
+    <h3 class="font-bold mb-2">🧾 Últimas ventas</h3>
+    {% if not recientes %}
+      <p class="text-sm text-slate-400">Todavía no hay ventas.</p>
+    {% endif %}
+    <ul class="divide-y divide-slate-100">
+      {% for v in recientes %}
+        <li class="py-2.5 flex items-center justify-between gap-2">
+          <div>
+            <div class="text-sm font-semibold">#{{ v.id }} · {{ v.total|money }}</div>
+            <div class="text-xs text-slate-500">{{ v.fecha.strftime('%d/%m/%y %H:%M') }} · {{ v.items }} ítem(s) · {{ v.unidades }} u.</div>
+          </div>
+          <form method="post" action="{{ url_for('venta_anular', vid=v.id) }}"
+                onsubmit="return confirm('¿Anular venta #{{ v.id }}? Devuelve el stock.')"
+                class="contents">
+            <button class="shrink-0 rounded-xl bg-rose-100 text-rose-600 font-bold px-3 py-2 text-sm active:bg-rose-200">Anular</button>
+          </form>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endblock %}

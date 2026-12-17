@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0ea5e9">
+  <title>{% block title %}Stock Helados{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { -webkit-tap-highlight-color: transparent; }
+    input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-dvh">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-20 bg-sky-500 text-white shadow">
+    <div class="px-4 py-3 flex items-center justify-between">
+      <h1 class="text-lg font-bold tracking-tight">🍦 Stock Helados</h1>
+      {% block header_right %}{% endblock %}
+    </div>
+  </header>
+
+  <!-- Flash -->
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="px-3 pt-3 space-y-2">
+        {% for cat, msg in messages %}
+          <div class="rounded-xl px-4 py-3 text-sm font-medium shadow-sm
+                      {{ 'bg-emerald-100 text-emerald-800' if cat == 'ok' else 'bg-rose-100 text-rose-800' }}">
+            {{ msg }}
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  <!-- Contenido: padding inferior para no tapar con la bottom nav -->
+  <main class="px-3 pt-3 pb-28 max-w-lg mx-auto">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Bottom Nav fija -->
+  <nav class="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(0,0,0,0.06)]"
+       style="padding-bottom: env(safe-area-inset-bottom);">
+    <div class="max-w-lg mx-auto grid grid-cols-3">
+      {% set path = request.path %}
+      <a href="{{ url_for('productos') }}"
+         class="flex flex-col items-center gap-0.5 py-2.5 text-xs font-semibold
+                {{ 'text-sky-600' if path in ('/', '/productos') or path.startswith('/productos') else 'text-slate-400' }}">
+        <span class="text-xl leading-none">📦</span> Productos
+      </a>
+      <a href="{{ url_for('venta_nueva') }}"
+         class="flex flex-col items-center gap-0.5 py-2.5 text-xs font-semibold
+                {{ 'text-sky-600' if path.startswith('/ventas') else 'text-slate-400' }}">
+        <span class="text-xl leading-none">🛒</span> Venta
+      </a>
+      <a href="{{ url_for('reportes') }}"
+         class="flex flex-col items-center gap-0.5 py-2.5 text-xs font-semibold
+                {{ 'text-sky-600' if path.startswith('/reportes') else 'text-slate-400' }}">
+        <span class="text-xl leading-none">📊</span> Reportes
+      </a>
+    </div>
+  </nav>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>
