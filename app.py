@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from dotenv import load_dotenv
+import psycopg2
 from flask import (
     Flask,
     flash,
@@ -130,7 +131,14 @@ def index():
 def productos():
     q = (request.args.get("q") or "").strip()
     todos = request.args.get("todos") == "1"
-    sql = """
+    stock = request.args.get("stock") or "todos"
+    if stock not in ("todos", "disponible", "agotado", "bajo"):
+        stock = "todos"
+    f_categoria = to_int(request.args.get("categoria_id"))
+    f_marca = to_int(request.args.get("marca_id"))
+    f_sabor = to_int(request.args.get("sabor_id"))
+
+    base = """
         SELECT p.*,
                c.nombre AS categoria, m.nombre AS marca, s.nombre AS sabor,
                (p.umbral_minimo IS NOT NULL AND p.stock_actual <= p.umbral_minimo) AS bajo_stock
@@ -139,18 +147,64 @@ def productos():
         LEFT JOIN marcas m ON m.id = p.marca_id
         LEFT JOIN sabores s ON s.id = p.sabor_id
     """
-    params = []
-    where = []
+
+    # Scope "total": búsqueda + activos/inactivos (sin los filtros nuevos)
+    where_total = []
+    params_total = []
     if not todos:
-        where.append("p.activo = TRUE")
+        where_total.append("p.activo = TRUE")
     if q:
-        where.append("p.nombre ILIKE %s")
-        params.append(f"%{q}%")
+        where_total.append("p.nombre ILIKE %s")
+        params_total.append(f"%{q}%")
+
+    where = list(where_total)
+    params = list(params_total)
+    if stock == "disponible":
+        where.append("p.stock_actual > 0")
+    elif stock == "agotado":
+        where.append("p.stock_actual <= 0")
+    elif stock == "bajo":
+        where.append("p.umbral_minimo IS NOT NULL AND p.stock_actual <= p.umbral_minimo")
+    if f_categoria:
+        where.append("p.categoria_id = %s")
+        params.append(f_categoria)
+    if f_marca:
+        where.append("p.marca_id = %s")
+        params.append(f_marca)
+    if f_sabor:
+        where.append("p.sabor_id = %s")
+        params.append(f_sabor)
+
     if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY p.activo DESC, bajo_stock DESC, LOWER(p.nombre)"
-    rows = db.query(sql, tuple(params))
-    return render_template("productos.html", productos=rows, q=q, todos=todos)
+        base += " WHERE " + " AND ".join(where)
+    base += " ORDER BY p.activo DESC, bajo_stock DESC, LOWER(p.nombre)"
+    rows = db.query(base, tuple(params))
+
+    total = db.query_one(
+        "SELECT COUNT(*) AS n FROM productos p"
+        + (" WHERE " + " AND ".join(where_total) if where_total else "")
+        + " ",
+        tuple(params_total),
+    )["n"]
+
+    f = {
+        "q": q,
+        "todos": "1" if todos else "",
+        "stock": stock,
+        "categoria_id": f_categoria,
+        "marca_id": f_marca,
+        "sabor_id": f_sabor,
+    }
+    filtros_activos = sum(
+        1 for k in ("stock", "categoria_id", "marca_id", "sabor_id")
+        if f[k] and f[k] != "todos"
+    )
+    return render_template(
+        "productos.html",
+        productos=rows, q=q, todos=todos,
+        total=total, f=f, filtros_activos=filtros_activos,
+        selects=load_selects(),
+    )
 
 
 def procesar_producto(cur, data, producto_id=None):
@@ -273,6 +327,112 @@ def producto_toggle(pid):
         )
     flash("Estado actualizado.", "ok")
     return redirect(request.referrer or url_for("productos"))
+
+
+# ----------------------------------------------------------------- configuracion
+# ⚠️ Los nombres de tabla/columna NO pueden parametrizarse con %s: se resuelven
+# SIEMPRE contra este whitelist y nunca contra input del usuario.
+
+CATALOGO_CONFIG = {
+    "categorias": {"tabla": "categorias", "col": "categoria_id", "etiqueta": "categoría"},
+    "marcas": {"tabla": "marcas", "col": "marca_id", "etiqueta": "marca"},
+    "sabores": {"tabla": "sabores", "col": "sabor_id", "etiqueta": "sabor"},
+}
+
+
+def _catalogo_or_404(cat):
+    cfg = CATALOGO_CONFIG.get(cat or "")
+    if not cfg:
+        flash("Opción de configuración no válida.", "err")
+        return None
+    return cfg
+
+
+@app.route("/configuracion")
+def configuracion():
+    bloques = {}
+    for cat, cfg in CATALOGO_CONFIG.items():
+        bloques[cat] = db.query(
+            f"""
+            SELECT o.id, o.nombre, COUNT(p.id) AS usos
+            FROM {cfg['tabla']} o
+            LEFT JOIN productos p ON p.{cfg['col']} = o.id
+            GROUP BY o.id, o.nombre
+            ORDER BY o.nombre
+            """
+        )
+    return render_template("configuracion.html", bloques=bloques)
+
+
+@app.route("/configuracion/<cat>/agregar", methods=["POST"])
+def configuracion_agregar(cat):
+    cfg = _catalogo_or_404(cat)
+    nombre = (request.form.get("nombre") or "").strip()[:100]
+    if cfg and nombre:
+        try:
+            with db.transaction() as cur:
+                cur.execute(
+                    f"INSERT INTO {cfg['tabla']} (nombre) VALUES (%s) "
+                    f"ON CONFLICT (nombre) DO NOTHING",
+                    (nombre,),
+                )
+                if cur.rowcount == 0:
+                    flash(f"Ya existe una {cfg['etiqueta']} «{nombre}».", "err")
+                else:
+                    flash(f"{cfg['etiqueta'].capitalize()} «{nombre}» creada.", "ok")
+        except psycopg2.IntegrityError:
+            flash(f"Ya existe una {cfg['etiqueta']} con ese nombre.", "err")
+    elif cfg:
+        flash("Escribí un nombre para agregar.", "err")
+    return redirect(url_for("configuracion"))
+
+
+@app.route("/configuracion/<cat>/<int:cid>/renombrar", methods=["POST"])
+def configuracion_renombrar(cat, cid):
+    cfg = _catalogo_or_404(cat)
+    nombre = (request.form.get("nombre") or "").strip()[:100]
+    if cfg and nombre:
+        try:
+            with db.transaction() as cur:
+                cur.execute(
+                    f"UPDATE {cfg['tabla']} SET nombre = %s WHERE id = %s",
+                    (nombre, cid),
+                )
+                if cur.rowcount == 0:
+                    flash("La opción ya no existe.", "err")
+                else:
+                    flash(f"{cfg['etiqueta'].capitalize()} renombrada a «{nombre}».", "ok")
+        except psycopg2.IntegrityError:
+            flash(f"Ya existe una {cfg['etiqueta']} con ese nombre.", "err")
+    elif cfg:
+        flash("El nombre no puede quedar vacío.", "err")
+    return redirect(url_for("configuracion"))
+
+
+@app.route("/configuracion/<cat>/<int:cid>/eliminar", methods=["POST"])
+def configuracion_eliminar(cat, cid):
+    cfg = _catalogo_or_404(cat)
+    if cfg:
+        with db.transaction() as cur:
+            cur.execute(
+                f"SELECT nombre FROM {cfg['tabla']} WHERE id = %s FOR UPDATE", (cid,)
+            )
+            fila = cur.fetchone()
+            if not fila:
+                flash("La opción ya no existe.", "err")
+                return redirect(url_for("configuracion"))
+            # Desvincular productos en uso y eliminar, en la misma transacción
+            cur.execute(
+                f"UPDATE productos SET {cfg['col']} = NULL WHERE {cfg['col']} = %s",
+                (cid,),
+            )
+            desvinculados = cur.rowcount
+            cur.execute(f"DELETE FROM {cfg['tabla']} WHERE id = %s", (cid,))
+            msg = f"«{fila['nombre']}» eliminada."
+            if desvinculados:
+                msg += f" {desvinculados} producto(s) quedaron sin {cfg['etiqueta']}."
+            flash(msg, "ok")
+    return redirect(url_for("configuracion"))
 
 
 # ------------------------------------------------------ stock (ingresar/ajuste)

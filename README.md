@@ -9,7 +9,7 @@ Monolito **Flask + PostgreSQL + Jinja2 + Tailwind (CDN)**, mobile-first, sin log
 app.py              # rutas + reglas de negocio (ventas, stock ponderado, reportes)
 db.py               # conexión psycopg2 + transacciones + init_db idempotente
 schema.sql          # 7 tablas + índices + datos base (se auto-ejecuta al arrancar)
-templates/          # UI mobile-first con bottom nav (Productos · Venta · Reportes)
+templates/          # UI mobile-first con bottom nav (Productos · Venta · Reportes · Config)
 Dockerfile          # imagen de producción (gunicorn, no-root)
 docker-compose.yml  # dev local: web + postgres:16
 Procfile            # fallback de arranque (Railway usa el Dockerfile)
@@ -68,6 +68,15 @@ docker compose down -v   # borra volumen y resetea la DB
    (**Generate Domain**).
 
 ## Reglas de negocio clave
+
+- **⚙️ Configuración:** alta, renombre inline y eliminación de categorías, marcas y
+  sabores. Al borrar una opción en uso, los productos se desvinculan
+  (`FK → NULL`) en la misma transacción y el aviso indica cuántos quedaron sueltos.
+  Las rutas usan un whitelist fijo de tablas (no hay SQL dinámico desde el usuario).
+- **🔍 Filtros en Productos:** estado de stock (todos / con stock / sin stock /
+  bajo el umbral) + categoría, marca y sabor; todo se aplica al toque
+  (auto-submit), los activos se ven como chips removibles y el listado indica
+  "X de Y". Combinables con la búsqueda por nombre.
 
 - **Venta (N ítems):** transacción con `SELECT ... FOR UPDATE` por producto;
   valida stock real en DB, guarda `precio_unitario` y `costo_unitario` vigentes,

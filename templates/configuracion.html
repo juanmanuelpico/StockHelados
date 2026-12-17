@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Configuración{% endblock %}
+
+{% block content %}
+  <h2 class="font-bold text-lg mb-1">⚙️ Configuración</h2>
+  <p class="text-sm text-slate-500 mb-2">
+    Administrá las opciones de los catálogos. Si eliminás una opción en uso,
+    los productos quedan sin esa clasificación (no se borran).
+  </p>
+
+  {% for cat, titulo, icono in [
+      ('categorias', 'Categorías', '🗂️'),
+      ('marcas', 'Marcas', '🏷️'),
+      ('sabores', 'Sabores', '🍨')
+  ] %}
+    <div class="bg-white rounded-2xl shadow-sm p-4 mt-4">
+      <h3 class="font-bold mb-1">{{ icono}} {{ titulo }}</h3>
+
+      {% if not bloques[cat] %}
+        <p class="text-sm text-slate-400 py-2">Sin opciones cargadas.</p>
+      {% endif %}
+
+      <ul class="divide-y divide-slate-100">
+        {% for o in bloques[cat] %}
+          <li class="py-2.5 flex items-center gap-1.5">
+            <form method="post" action="{{ url_for('configuracion_renombrar', cat=cat, cid=o.id) }}"
+                  class="flex-1 flex items-center gap-1.5 min-w-0">
+              <span class="flex-1 truncate py-1.5 font-medium rename-label">{{ o.nombre }}</span>
+              <input name="nombre" value="{{ o.nombre }}" maxlength="100" required
+                     class="rename-input hidden flex-1 min-w-0 rounded-lg border border-sky-300 px-3 py-1.5 text-base focus:outline-none focus:ring-2 focus:ring-sky-400">
+              {% if o.usos %}
+                <span class="shrink-0 text-[11px] text-slate-400 font-semibold">{{ o.usos }} prod.</span>
+              {% endif %}
+              <button type="button" title="Renombrar" onclick="toggleRename(this)"
+                      class="btn-edit shrink-0 w-10 h-10 rounded-lg bg-slate-100 active:bg-slate-200">✏️</button>
+              <button type="submit" class="btn-save hidden shrink-0 rounded-lg bg-emerald-500 text-white font-bold px-3 py-2 text-sm active:bg-emerald-600">Guardar</button>
+              <button type="button" class="btn-cancel hidden shrink-0 w-10 h-10 rounded-lg bg-slate-200 text-slate-600 font-bold active:bg-slate-300"
+                      onclick="toggleRename(this)">✕</button>
+            </form>
+            <form method="post" action="{{ url_for('configuracion_eliminar', cat=cat, cid=o.id) }}"
+                  data-msg="{% if o.usos %}⚠️ Lo usan {{ o.usos }} producto(s): quedarán sin {{ (titulo|lower)[:-1] }}.{% endif %} ¿Eliminar «{{ o.nombre }}»?"
+                  onsubmit="return confirm(this.getAttribute('data-msg'))">
+              <button title="Eliminar" class="shrink-0 w-10 h-10 rounded-lg bg-rose-50 active:bg-rose-100">🗑</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+
+      <form method="post" action="{{ url_for('configuracion_agregar', cat=cat) }}" class="mt-2 flex gap-2">
+        <input name="nombre" maxlength="100" placeholder="Escribí el nombre…"
+               class="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-sky-400">
+        <button class="shrink-0 rounded-xl bg-sky-500 text-white font-bold px-4 active:bg-sky-600">➕</button>
+      </form>
+    </div>
+  {% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function toggleRename(btn) {
+    const fila = btn.closest('li');
+    const input = fila.querySelector('.rename-input');
+    const esEdicion = input.classList.contains('hidden');
+    fila.querySelector('.rename-label').classList.toggle('hidden', esEdicion);
+    input.classList.toggle('hidden', !esEdicion);
+    fila.querySelector('.btn-edit').classList.toggle('hidden', esEdicion);
+    fila.querySelector('.btn-save').classList.toggle('hidden', !esEdicion);
+    fila.querySelector('.btn-cancel').classList.toggle('hidden', !esEdicion);
+    if (esEdicion) { input.focus(); }
+    else { input.value = fila.querySelector('.rename-label').textContent.trim(); }
+  }
+</script>
+{% endblock %}
