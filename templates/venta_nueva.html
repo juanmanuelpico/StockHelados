@@ -54,7 +54,7 @@
   const PRODUCTOS = [
     {% for p in productos %}
       { id: {{ p.id }}, nombre: {{ p.nombre | tojson }}, precio: {{ p.precio_venta }},
-        stock: {{ p.stock_actual }}, detalle: {{ (p.categoria or '') ~ ' · ' ~ (p.sabor or '') | tojson }} },
+        stock: {{ p.stock_actual }} },
     {% endfor %}
   ];
 
