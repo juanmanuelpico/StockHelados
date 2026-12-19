@@ -52,7 +52,7 @@ docker compose down -v   # borra volumen y resetea la DB
 | Variable | Dónde | Descripción |
 |---|---|---|
 | `DATABASE_URL` | local + Railway | `postgresql://user:pass@host:port/db` (también acepta `postgres://`) |
-| `PORT` | opcional | Gunicorn usa `$PORT` que Railway inyecta solo |
+| `PORT` | opcional | Si está definida, el `CMD` del Dockerfile bindlea a ese puerto; si no, usa 8000 (`${PORT:-8000}`) |
 | `FLASK_DEBUG` | solo dev local | `1` para autoreload; **nunca** activar en producción |
 
 ## Desplegar en Railway
