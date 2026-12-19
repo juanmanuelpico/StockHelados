@@ -62,15 +62,6 @@ CREATE INDEX IF NOT EXISTS idx_venta_detalles_venta ON venta_detalles (venta_id)
 CREATE INDEX IF NOT EXISTS idx_venta_detalles_producto ON venta_detalles (producto_id);
 CREATE INDEX IF NOT EXISTS idx_productos_activo ON productos (activo);
 
--- Datos base para arrancar rápido (idempotente)
-INSERT INTO categorias (nombre) VALUES
-    ('Palito de agua'), ('Palito de crema'), ('Bombón'), ('Postre'), ('Conejo'), ('Tubo')
-ON CONFLICT (nombre) DO NOTHING;
+-- Sin datos precargados: el usuario carga sus propias categorías, marcas y
+-- sabores desde la aplicación (alta rápida o pantalla de configuración).
 
-INSERT INTO marcas (nombre) VALUES
-    ('Arcor'), ('Frigor'), ('Grido'), ('Artesanal'), ('Trentadue'), ('Nobsa')
-ON CONFLICT (nombre) DO NOTHING;
-
-INSERT INTO sabores (nombre) VALUES
-    ('Frutilla'), ('Chocolate'), ('Dulce de leche'), ('Vainilla'), ('Limón'), ('Cookies')
-ON CONFLICT (nombre) DO NOTHING;

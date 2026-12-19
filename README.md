@@ -8,7 +8,7 @@ Monolito **Flask + PostgreSQL + Jinja2 + Tailwind (CDN)**, mobile-first, sin log
 ```
 app.py              # rutas + reglas de negocio (ventas, stock ponderado, reportes)
 db.py               # conexión psycopg2 + transacciones + init_db idempotente
-schema.sql          # 7 tablas + índices + datos base (se auto-ejecuta al arrancar)
+schema.sql          # 7 tablas + índices (se auto-ejecuta al arrancar, sin datos precargados)
 templates/          # UI mobile-first con bottom nav (Productos · Venta · Reportes · Config)
 Dockerfile          # imagen de producción (gunicorn, no-root)
 docker-compose.yml  # dev local: web + postgres:16
