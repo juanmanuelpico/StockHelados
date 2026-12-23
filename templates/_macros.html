@@ -1,0 +1,17 @@
+{# Macro de combos buscables — requiere static/combo.js + static/combo.css (cargados en base.html).
+   opciones: filas {id, nombre}; seleccionados: lista de ids. #}
+{% macro combo(nombre, opciones, seleccionados=(), multiple=false, crear=false,
+               submit=false, placeholder='Elegí…', permitir_limpiar=true,
+               nombre_nuevo='') -%}
+<div class="combo"
+     data-name="{{ nombre }}"
+     data-options="{{ opciones | combo_options }}"
+     {% if seleccionados %}data-selected="{{ seleccionados | join(',') }}"{% endif %}
+     {% if multiple %}data-multi="1"{% endif %}
+     {% if crear %}data-create="1"{% endif %}
+     {% if crear and nombre_nuevo %}data-create-name="{{ nombre_nuevo }}"{% endif %}
+     {% if submit %}data-submit="1"{% endif %}
+     {% if permitir_limpiar and not multiple %}data-clear="1"{% endif %}
+     data-placeholder="{{ placeholder }}">
+</div>
+{%- endmacro %}

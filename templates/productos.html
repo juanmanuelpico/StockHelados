@@ -1,14 +1,6 @@
 {% extends "base.html" %}
+{% from "_macros.html" import combo %}
 {% block title %}Productos · Stock Helados{% endblock %}
-
-{% macro url_sin(excluir) -%}
-  {{ url_for('productos',
-     q=f.q or None, todos=f.todos or None,
-     stock=(f.stock if f.stock != 'todos' and excluir != 'stock' else None),
-     categoria_id=(f.categoria_id if excluir != 'categoria_id' else None),
-     marca_id=(f.marca_id if excluir != 'marca_id' else None),
-     sabor_id=(f.sabor_id if excluir != 'sabor_id' else None)) }}
-{%- endmacro %}
 
 {% set STOCK_LABELS = {'disponible': '🟢 Con stock', 'agotado': '⚪ Sin stock', 'bajo': '🔴 Stock bajo'} %}
 
@@ -19,7 +11,7 @@
 
 {% block content %}
 
-  <!-- ============ ZONA DE FILTROS: tocar = aplicar ============ -->
+  <!-- ============ ZONA DE FILTROS ============ -->
   <form method="get" action="{{ url_for('productos') }}" id="form-filtros">
     <input type="hidden" name="todos" value="{{ f.todos }}">
 
@@ -43,43 +35,63 @@
       {% endfor %}
     </div>
 
-    <!-- Selects FK compactos -->
-    <div class="mt-2 flex gap-2 overflow-x-auto snap-x pb-1 -mx-3 px-3">
-      {% for clave, opts, etiqueta in [
-          ('categoria_id', selects.categorias, 'Categoría'),
-          ('marca_id', selects.marcas, 'Marca'),
-          ('sabor_id', selects.sabores, 'Sabor')
-      ] %}
-        {% set val = f[clave] %}
-        <select name="{{ clave }}" onchange="this.form.submit()"
-                class="snap-start shrink-0 rounded-xl border px-3 py-2.5 text-sm font-semibold max-w-[46vw] truncate
-                       {{ 'border-sky-400 bg-sky-50 text-sky-700' if val else 'border-slate-300 bg-white text-slate-500' }}">
-          <option value="">{{ etiqueta }}: todas</option>
-          {% for o in opts %}
-            <option value="{{ o.id }}" {{ 'selected' if val == o.id }}>{{ o.nombre }}</option>
-          {% endfor %}
-        </select>
+    <!-- Combos buscables (categoría/marca simple, sabores múltiple con OR) -->
+    <div class="mt-2 grid grid-cols-2 gap-2">
+      {% set etiquetas = [('categoria_id', selects.categorias, 'Categoría'),
+                          ('marca_id', selects.marcas, 'Marca'),
+                          ('sabor_id', selects.sabores, 'Sabores')] %}
+      {% for clave, opts, etiqueta in etiquetas %}
+        <div class="{{ 'col-span-2' if clave == 'sabor_id' else '' }}">
+          <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">{{ etiqueta }}{% if clave == 'sabor_id' %} · tocá varios{% endif %}</span>
+          {{ combo(clave, opts,
+                   ([f[clave]] if f[clave] else []) if clave != 'sabor_id' else f.sabor_id,
+                   multiple=(clave == 'sabor_id'),
+                   submit=true, permitir_limpiar=true,
+                   placeholder=etiqueta ~ ': ' ~ ('todas' if clave != 'sabor_id' else 'todos')) }}
+        </div>
       {% endfor %}
     </div>
   </form>
 
   <!-- Chips de filtros activos (removibles de un toque) -->
-  {% set selects_por_clave = {'categoria_id': selects.categorias, 'marca_id': selects.marcas, 'sabor_id': selects.sabores} %}
+  {% set sabor_nombres = {} %}
+  {% for o in selects.sabores %}{% set _ = sabor_nombres.update({o.id: o.nombre}) %}{% endfor %}
   <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs min-h-[28px]">
     <span class="text-slate-400 font-semibold">{{ productos|length }} de {{ total }}{{ ' (incl. inactivos)' if f.todos else '' }}</span>
     {% if f.stock != 'todos' %}
-      <a href="{{ url_sin('stock') }}" class="rounded-full bg-sky-100 text-sky-700 font-bold px-3 py-1.5 active:bg-sky-200">
+      <a href="{{ url_for('productos', q=f.q or None, todos=f.todos or None,
+                           categoria_id=f.categoria_id or None, marca_id=f.marca_id or None,
+                           sabor_id=f.sabor_id or None) }}"
+         class="rounded-full bg-sky-100 text-sky-700 font-bold px-3 py-1.5 active:bg-sky-200">
         {{ STOCK_LABELS[f.stock] }} ✕</a>
     {% endif %}
-    {% for clave in ['categoria_id', 'marca_id', 'sabor_id'] %}
+    {% for clave in ['categoria_id', 'marca_id'] %}
       {% if f[clave] %}
-        {% set op = selects_por_clave[clave] | selectattr('id', 'eq', f[clave]) | first %}
-        <a href="{{ url_sin(clave) }}" class="rounded-full bg-sky-100 text-sky-700 font-bold px-3 py-1.5 active:bg-sky-200">
+        {% set opts = selects.categorias if clave == 'categoria_id' else selects.marcas %}
+        {% set op = opts | selectattr('id', 'eq', f[clave]) | first %}
+        <a href="{{ url_for('productos', q=f.q or None, todos=f.todos or None,
+                             stock=(f.stock if f.stock != 'todos' else None),
+                             categoria_id=(None if clave == 'categoria_id' else (f.categoria_id or None)),
+                             marca_id=(None if clave == 'marca_id' else (f.marca_id or None)),
+                             sabor_id=f.sabor_id or None) }}"
+           class="rounded-full bg-sky-100 text-sky-700 font-bold px-3 py-1.5 active:bg-sky-200">
           {{ op.nombre if op else '—' }} ✕</a>
       {% endif %}
     {% endfor %}
+    {% for sid in f.sabor_id %}
+      <a href="{{ url_for('productos', q=f.q or None, todos=f.todos or None,
+                           stock=(f.stock if f.stock != 'todos' else None),
+                           categoria_id=f.categoria_id or None, marca_id=f.marca_id or None,
+                           sabor_id=(f.sabor_id | reject('eq', sid) | list) or None) }}"
+         class="rounded-full bg-sky-100 text-sky-700 font-bold px-3 py-1.5 active:bg-sky-200">
+        🍨 {{ sabor_nombres.get(sid, '—') }} ✕</a>
+    {% endfor %}
     {% if f.todos %}
-      <a href="{{ url_sin('todos') }}" class="rounded-full bg-amber-100 text-amber-700 font-bold px-3 py-1.5 active:bg-amber-200">
+      <a href="{{ url_for('productos', q=f.q or None,
+                           stock=(f.stock if f.stock != 'todos' else None),
+                           categoria_id=f.categoria_id or None, marca_id=f.marca_id or None,
+                           sabor_id=f.sabor_id or None) }}"
+         class="rounded-full bg-amber-100 text-amber-700 font-bold px-3 py-1.5 active:bg-amber-200">
         Inactivos incluidos ✕</a>
     {% endif %}
     {% if filtros_activos or f.todos or f.q %}
@@ -113,10 +125,10 @@
       <div class="bg-white rounded-2xl shadow-sm p-4 border-l-4
                   {{ 'border-rose-500' if p.bajo_stock and p.activo else 'border-sky-400' if p.activo else 'border-slate-300 opacity-60' }}">
         <div class="flex items-start justify-between gap-2">
-          <div>
+          <div class="min-w-0">
             <h2 class="font-bold text-base leading-tight">{{ p.nombre }}</h2>
             <p class="text-xs text-slate-500 mt-0.5">
-              {{ p.categoria or '—' }}{% if p.marca %} · {{ p.marca }}{% endif %}{% if p.sabor %} · {{ p.sabor }}{% endif %}
+              {{ p.categoria or '—' }}{% if p.marca %} · {{ p.marca }}{% endif %}{% if p.sabores %} · 🍨 {{ p.sabores }}{% endif %}
             </p>
           </div>
           <div class="text-right shrink-0">

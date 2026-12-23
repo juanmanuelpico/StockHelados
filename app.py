@@ -4,11 +4,18 @@ Reglas de negocio:
 - Ventas, ingresos (costo promedio ponderado) y ajustes ocurren dentro de una
   transacción con SELECT ... FOR UPDATE sobre productos.
 - Todos los SQL usan parámetros %s (nunca concatenación).
+- Un producto tiene N sabores (tabla puente producto_sabores).
+- La caja es un libro de movimientos: dinero disponible = SUM(monto).
+  Las ventas suman, las reposiciones restan y los ajustes manuales permiten
+  corregir sin tocar la lógica de negocio. El saldo se muestra en todos los
+  headers vía before_request.
 """
 
 import hashlib
+import json
 import os
 import socket
+from datetime import date as _date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
@@ -17,6 +24,7 @@ import psycopg2
 from flask import (
     Flask,
     flash,
+    g,
     redirect,
     render_template,
     request,
@@ -28,11 +36,7 @@ import db
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 TWO_PLACES = Decimal("0.01")
-CATALOGOS = {  # tabla rápida <-> (tabla, columna de producto)
-    "categorias": "categoria_id",
-    "marcas": "marca_id",
-    "sabores": "sabor_id",
-}
+VENTAS_LIST_LIMIT = 200
 
 app = Flask(__name__)
 # Clave de sesión solo para flash messages (no hay login). Env SECRET_KEY si querés
@@ -55,6 +59,16 @@ def money(value):
 
 
 app.jinja_env.filters["money"] = money
+
+
+def combo_options(rows):
+    """JSON [{id, nombre}] para hidratar los combos buscables del front."""
+    return json.dumps(
+        [{"id": r["id"], "nombre": r["nombre"]} for r in rows], ensure_ascii=False
+    )
+
+
+app.jinja_env.filters["combo_options"] = combo_options
 
 
 def dec(raw, default=None):
@@ -81,16 +95,30 @@ def to_int(raw, default=None):
         return default
 
 
+def ids_list(raw_list):
+    """getlist() -> ids válidos, dedupe preserving order."""
+    out = []
+    for crudo in raw_list:
+        v = to_int(crudo)
+        if v and v not in out:
+            out.append(v)
+    return out
+
+
 def parse_date(raw):
     if not raw:
         return None
     try:
-        from datetime import date as _date
-
         y, m, d = (int(x) for x in raw.split("-")[:3])
         return _date(y, m, d)
     except (ValueError, TypeError):
         return None
+
+
+def hasta_plus1(hasta):
+    if not hasta:
+        return None
+    return hasta + timedelta(days=1)
 
 
 def load_selects():
@@ -118,6 +146,29 @@ def resolve_or_create_catalog(cur, tabla, select_id, nombre_nuevo):
     return cur.fetchone()["id"]
 
 
+def registrar_caja(cur, tipo, monto, referencia=None, observacion=None):
+    """Anota un movimiento en la caja. El saldo siempre es SUM(monto)."""
+    cur.execute(
+        """INSERT INTO movimientos_caja (tipo, monto, referencia, observacion)
+           VALUES (%s, %s, %s, %s)""",
+        (tipo, rnd(monto), referencia, (observacion or "")[:200] or None),
+    )
+
+
+@app.before_request
+def cargar_saldo_caja():
+    """Dinero disponible en g para el header de todas las pantallas."""
+    g.saldo_caja = Decimal("0")
+    if request.endpoint == "static":
+        return
+    try:
+        g.saldo_caja = db.query_one(
+            "SELECT COALESCE(SUM(monto), 0) AS saldo FROM movimientos_caja"
+        )["saldo"]
+    except Exception:  # noqa: BLE001 — primer arranque: la tabla puede no existir aún
+        g.saldo_caja = Decimal("0")
+
+
 # -------------------------------------------------------------------- inicio
 
 @app.route("/")
@@ -136,19 +187,21 @@ def productos():
         stock = "todos"
     f_categoria = to_int(request.args.get("categoria_id"))
     f_marca = to_int(request.args.get("marca_id"))
-    f_sabor = to_int(request.args.get("sabor_id"))
+    f_sabor = ids_list(request.args.getlist("sabor_id"))
 
     base = """
         SELECT p.*,
-               c.nombre AS categoria, m.nombre AS marca, s.nombre AS sabor,
+               c.nombre AS categoria, m.nombre AS marca,
+               COALESCE(string_agg(s.nombre, ', ' ORDER BY s.nombre), '') AS sabores,
                (p.umbral_minimo IS NOT NULL AND p.stock_actual <= p.umbral_minimo) AS bajo_stock
         FROM productos p
         LEFT JOIN categorias c ON c.id = p.categoria_id
         LEFT JOIN marcas m ON m.id = p.marca_id
-        LEFT JOIN sabores s ON s.id = p.sabor_id
+        LEFT JOIN producto_sabores ps ON ps.producto_id = p.id
+        LEFT JOIN sabores s ON s.id = ps.sabor_id
     """
 
-    # Scope "total": búsqueda + activos/inactivos (sin los filtros nuevos)
+    # Scope "total": búsqueda + activos/inactivos (sin los filtros de faceta)
     where_total = []
     params_total = []
     if not todos:
@@ -172,11 +225,16 @@ def productos():
         where.append("p.marca_id = %s")
         params.append(f_marca)
     if f_sabor:
-        where.append("p.sabor_id = %s")
+        # OR dentro de la faceta: alcanza con que tenga AL MENOS UNO de los sabores
+        where.append(
+            "EXISTS (SELECT 1 FROM producto_sabores psx"
+            " WHERE psx.producto_id = p.id AND psx.sabor_id = ANY(%s))"
+        )
         params.append(f_sabor)
 
     if where:
         base += " WHERE " + " AND ".join(where)
+    base += " GROUP BY p.id, c.nombre, m.nombre"
     base += " ORDER BY p.activo DESC, bajo_stock DESC, LOWER(p.nombre)"
     rows = db.query(base, tuple(params))
 
@@ -196,8 +254,7 @@ def productos():
         "sabor_id": f_sabor,
     }
     filtros_activos = sum(
-        1 for k in ("stock", "categoria_id", "marca_id", "sabor_id")
-        if f[k] and f[k] != "todos"
+        1 for activo in (stock != "todos", f_categoria, f_marca, f_sabor) if activo
     )
     return render_template(
         "productos.html",
@@ -208,7 +265,7 @@ def productos():
 
 
 def procesar_producto(cur, data, producto_id=None):
-    """Alta/edición. Si hay nombre nuevo de catálogo, lo crea (alta rápida)."""
+    """Alta/edición. Si hay nombres nuevos de catálogo, los crea (alta rápida)."""
     nombre = (data.get("nombre") or "").strip()
     if not nombre:
         raise ValueError("El producto necesita un nombre.")
@@ -218,9 +275,11 @@ def procesar_producto(cur, data, producto_id=None):
     marca_id = resolve_or_create_catalog(
         cur, "marcas", data.get("marca_id"), data.get("marca_nueva")
     )
-    sabor_id = resolve_or_create_catalog(
-        cur, "sabores", data.get("sabor_id"), data.get("sabor_nueva")
-    )
+    sabor_ids = ids_list(data.getlist("sabor_ids"))
+    for nombre_nuevo in data.getlist("sabor_nueva"):
+        sid = resolve_or_create_catalog(cur, "sabores", None, nombre_nuevo)
+        if sid and sid not in sabor_ids:
+            sabor_ids.append(sid)
     precio_costo = dec(data.get("precio_costo"), Decimal("0"))
     precio_venta = dec(data.get("precio_venta"), Decimal("0"))
     umbral = to_int(data.get("umbral_minimo"))
@@ -229,12 +288,28 @@ def procesar_producto(cur, data, producto_id=None):
         "nombre": nombre,
         "categoria_id": categoria_id,
         "marca_id": marca_id,
-        "sabor_id": sabor_id,
+        "sabor_ids": sabor_ids,
         "precio_costo": precio_costo,
         "precio_venta": precio_venta,
         "umbral_minimo": umbral if umbral is not None and umbral >= 0 else None,
         "activo": activo,
     }
+
+
+def reemplazar_sabores(cur, producto_id, sabor_ids):
+    """Deja producto_sabores exactamente con los sabores indicados.
+    Ignora ids que ya no existen (catálogo borrado entre GET y POST)."""
+    validos = set()
+    if sabor_ids:
+        cur.execute("SELECT id FROM sabores WHERE id = ANY(%s)", (sabor_ids,))
+        validos = {r["id"] for r in cur.fetchall()}
+    cur.execute("DELETE FROM producto_sabores WHERE producto_id = %s", (producto_id,))
+    for sid in sabor_ids:
+        if sid in validos:
+            cur.execute(
+                "INSERT INTO producto_sabores (producto_id, sabor_id) VALUES (%s, %s)",
+                (producto_id, sid),
+            )
 
 
 @app.route("/productos/nuevo", methods=["GET", "POST"])
@@ -245,15 +320,16 @@ def producto_nuevo():
                 p = procesar_producto(cur, request.form)
                 cur.execute(
                     """INSERT INTO productos
-                       (nombre, categoria_id, marca_id, sabor_id,
+                       (nombre, categoria_id, marca_id,
                         precio_costo, precio_venta, stock_actual, umbral_minimo, activo)
-                       VALUES (%s,%s,%s,%s,%s,%s,0,%s,TRUE) RETURNING id""",
+                       VALUES (%s,%s,%s,%s,%s,0,%s,TRUE) RETURNING id""",
                     (
-                        p["nombre"], p["categoria_id"], p["marca_id"], p["sabor_id"],
+                        p["nombre"], p["categoria_id"], p["marca_id"],
                         p["precio_costo"], p["precio_venta"], p["umbral_minimo"],
                     ),
                 )
                 pid = cur.fetchone()["id"]
+                reemplazar_sabores(cur, pid, p["sabor_ids"])
                 stock_inicial = to_int(request.form.get("stock_inicial"), 0) or 0
                 if stock_inicial > 0:
                     cur.execute(
@@ -266,23 +342,36 @@ def producto_nuevo():
                            VALUES (%s, 'INGRESO', %s, %s, 'Stock inicial')""",
                         (pid, stock_inicial, p["precio_costo"]),
                     )
+                    # El stock inicial es una reposición: sale dinero de la caja
+                    registrar_caja(
+                        cur, "REPOSICION",
+                        -(Decimal(stock_inicial) * p["precio_costo"]),
+                        "Stock inicial", f"Stock inicial de {p['nombre']}",
+                    )
             flash("Producto creado.", "ok")
             return redirect(url_for("productos"))
         except ValueError as exc:
             flash(str(exc), "err")
     return render_template(
-        "producto_form.html", producto=None, stock=None, selects=load_selects()
+        "producto_form.html", producto=None, stock=None,
+        sabores_seleccionados=[], selects=load_selects(),
     )
 
 
 @app.route("/productos/<int:pid>/editar", methods=["GET", "POST"])
 def producto_editar(pid):
-    producto = db.query_one(
-        "SELECT * FROM productos WHERE id = %s", (pid,)
-    )
+    producto = db.query_one("SELECT * FROM productos WHERE id = %s", (pid,))
     if not producto:
         flash("Producto no encontrado.", "err")
         return redirect(url_for("productos"))
+    sabores_seleccionados = [
+        r["sabor_id"]
+        for r in db.query(
+            "SELECT sabor_id FROM producto_sabores WHERE producto_id = %s"
+            " ORDER BY sabor_id",
+            (pid,),
+        )
+    ]
 
     if request.method == "POST":
         try:
@@ -300,31 +389,31 @@ def producto_editar(pid):
                     )
                 cur.execute(
                     """UPDATE productos
-                       SET nombre=%s, categoria_id=%s, marca_id=%s, sabor_id=%s,
+                       SET nombre=%s, categoria_id=%s, marca_id=%s,
                            precio_costo=%s, precio_venta=%s, umbral_minimo=%s, activo=%s
                        WHERE id=%s""",
                     (
-                        p["nombre"], p["categoria_id"], p["marca_id"], p["sabor_id"],
+                        p["nombre"], p["categoria_id"], p["marca_id"],
                         p["precio_costo"], p["precio_venta"], p["umbral_minimo"],
                         p["activo"], pid,
                     ),
                 )
+                reemplazar_sabores(cur, pid, p["sabor_ids"])
             flash("Producto actualizado.", "ok")
             return redirect(url_for("productos"))
         except ValueError as exc:
             flash(str(exc), "err")
 
     return render_template(
-        "producto_form.html", producto=producto, stock=None, selects=load_selects()
+        "producto_form.html", producto=producto, stock=None,
+        sabores_seleccionados=sabores_seleccionados, selects=load_selects(),
     )
 
 
 @app.route("/productos/<int:pid>/toggle", methods=["POST"])
 def producto_toggle(pid):
     with db.transaction() as cur:
-        cur.execute(
-            "UPDATE productos SET activo = NOT activo WHERE id = %s", (pid,)
-        )
+        cur.execute("UPDATE productos SET activo = NOT activo WHERE id = %s", (pid,))
     flash("Estado actualizado.", "ok")
     return redirect(request.referrer or url_for("productos"))
 
@@ -332,11 +421,17 @@ def producto_toggle(pid):
 # ----------------------------------------------------------------- configuracion
 # ⚠️ Los nombres de tabla/columna NO pueden parametrizarse con %s: se resuelven
 # SIEMPRE contra este whitelist y nunca contra input del usuario.
+# "sabores" ya no tiene columna directa: usa la tabla puente (junction).
 
 CATALOGO_CONFIG = {
     "categorias": {"tabla": "categorias", "col": "categoria_id", "etiqueta": "categoría"},
     "marcas": {"tabla": "marcas", "col": "marca_id", "etiqueta": "marca"},
-    "sabores": {"tabla": "sabores", "col": "sabor_id", "etiqueta": "sabor"},
+    "sabores": {
+        "tabla": "sabores",
+        "etiqueta": "sabor",
+        "junction": "producto_sabores",
+        "junction_col": "sabor_id",
+    },
 }
 
 
@@ -348,19 +443,31 @@ def _catalogo_or_404(cat):
     return cfg
 
 
-@app.route("/configuracion")
-def configuracion():
-    bloques = {}
-    for cat, cfg in CATALOGO_CONFIG.items():
-        bloques[cat] = db.query(
+def _usos_de_catalogo(cfg):
+    if "junction" in cfg:
+        return db.query(
             f"""
-            SELECT o.id, o.nombre, COUNT(p.id) AS usos
+            SELECT o.id, o.nombre, COUNT(ps.producto_id) AS usos
             FROM {cfg['tabla']} o
-            LEFT JOIN productos p ON p.{cfg['col']} = o.id
+            LEFT JOIN {cfg['junction']} ps ON ps.{cfg['junction_col']} = o.id
             GROUP BY o.id, o.nombre
             ORDER BY o.nombre
             """
         )
+    return db.query(
+        f"""
+        SELECT o.id, o.nombre, COUNT(p.id) AS usos
+        FROM {cfg['tabla']} o
+        LEFT JOIN productos p ON p.{cfg['col']} = o.id
+        GROUP BY o.id, o.nombre
+        ORDER BY o.nombre
+        """
+    )
+
+
+@app.route("/configuracion")
+def configuracion():
+    bloques = {cat: _usos_de_catalogo(cfg) for cat, cfg in CATALOGO_CONFIG.items()}
     return render_template("configuracion.html", bloques=bloques)
 
 
@@ -422,10 +529,17 @@ def configuracion_eliminar(cat, cid):
                 flash("La opción ya no existe.", "err")
                 return redirect(url_for("configuracion"))
             # Desvincular productos en uso y eliminar, en la misma transacción
-            cur.execute(
-                f"UPDATE productos SET {cfg['col']} = NULL WHERE {cfg['col']} = %s",
-                (cid,),
-            )
+            if "junction" in cfg:
+                cur.execute(
+                    f"DELETE FROM {cfg['junction']}"
+                    f" WHERE {cfg['junction_col']} = %s",
+                    (cid,),
+                )
+            else:
+                cur.execute(
+                    f"UPDATE productos SET {cfg['col']} = NULL WHERE {cfg['col']} = %s",
+                    (cid,),
+                )
             desvinculados = cur.rowcount
             cur.execute(f"DELETE FROM {cfg['tabla']} WHERE id = %s", (cid,))
             msg = f"«{fila['nombre']}» eliminada."
@@ -440,12 +554,15 @@ def configuracion_eliminar(cat, cid):
 @app.route("/productos/<int:pid>/stock")
 def stock_form(pid):
     producto = db.query_one(
-        """SELECT p.*, c.nombre AS categoria, m.nombre AS marca, s.nombre AS sabor
+        """SELECT p.*, c.nombre AS categoria, m.nombre AS marca,
+                  COALESCE(string_agg(s.nombre, ', ' ORDER BY s.nombre), '') AS sabores
            FROM productos p
            LEFT JOIN categorias c ON c.id = p.categoria_id
            LEFT JOIN marcas m ON m.id = p.marca_id
-           LEFT JOIN sabores s ON s.id = p.sabor_id
-           WHERE p.id = %s""",
+           LEFT JOIN producto_sabores ps ON ps.producto_id = p.id
+           LEFT JOIN sabores s ON s.id = ps.sabor_id
+           WHERE p.id = %s
+           GROUP BY p.id, c.nombre, m.nombre""",
         (pid,),
     )
     if not producto:
@@ -477,7 +594,7 @@ def stock_ingresar(pid):
     try:
         with db.transaction() as cur:
             cur.execute(
-                "SELECT stock_actual, precio_costo FROM productos WHERE id = %s FOR UPDATE",
+                "SELECT nombre, stock_actual, precio_costo FROM productos WHERE id = %s FOR UPDATE",
                 (pid,),
             )
             actual = cur.fetchone()
@@ -505,8 +622,15 @@ def stock_ingresar(pid):
                    VALUES (%s, 'INGRESO', %s, %s, %s)""",
                 (pid, cantidad, precio_unidad, obs),
             )
+            # La reposición sale plata de la caja: -(cantidad * precio de costo)
+            registrar_caja(
+                cur, "REPOSICION",
+                -(Decimal(cantidad) * precio_unidad),
+                f"Reposición {actual['nombre']}", obs,
+            )
         flash(
-            f"Ingreso OK: +{cantidad} unidades. Nuevo costo ponderado: {money(nuevo_costo)}.",
+            f"Ingreso OK: +{cantidad} unidades. Nuevo costo ponderado: {money(nuevo_costo)}. "
+            f"Se descontó {money(Decimal(cantidad) * precio_unidad)} de la caja.",
             "ok",
         )
     except ValueError as exc:
@@ -553,6 +677,8 @@ def stock_ajustar(pid):
                    VALUES (%s, 'AJUSTE', %s, %s, %s)""",
                 (pid, cantidad, nuevo_costo, obs),
             )
+            # Nota: los ajustes de stock NO tocan la caja (la plata ya se gastó
+            # al comprar la mercadería; las mermas no devuelven dinero).
         flash(f"Ajuste registrado: {cantidad:+d} unidades.", "ok")
     except ValueError as exc:
         flash(str(exc), "err")
@@ -563,13 +689,92 @@ def stock_ajustar(pid):
 
 PRODUCTOS_DISPONIBLES = """
     SELECT p.id, p.nombre, p.stock_actual, p.precio_venta, p.precio_costo,
-           c.nombre AS categoria, s.nombre AS sabor
+           c.nombre AS categoria,
+           COALESCE(string_agg(s.nombre, ', ' ORDER BY s.nombre), '') AS sabores
     FROM productos p
     LEFT JOIN categorias c ON c.id = p.categoria_id
-    LEFT JOIN sabores s ON s.id = p.sabor_id
+    LEFT JOIN producto_sabores ps ON ps.producto_id = p.id
+    LEFT JOIN sabores s ON s.id = ps.sabor_id
     WHERE p.activo = TRUE
+    GROUP BY p.id, c.nombre
     ORDER BY LOWER(p.nombre)
 """
+
+
+@app.route("/ventas")
+def ventas():
+    """Pantalla principal: listado de ventas ordenado por fecha/hora + filtros."""
+    desde = parse_date(request.args.get("desde"))
+    hasta = parse_date(request.args.get("hasta"))
+    f_producto = to_int(request.args.get("producto_id"))
+    n_venta = to_int(request.args.get("n"))
+    total_min = dec(request.args.get("total_min"))
+    total_max = dec(request.args.get("total_max"))
+
+    where = []
+    params = []
+    if n_venta:
+        where.append("v.id = %s")
+        params.append(n_venta)
+    if desde:
+        where.append("v.fecha >= %s")
+        params.append(desde)
+    if hasta:
+        where.append("v.fecha < %s")  # incluye todo el día "hasta"
+        params.append(hasta + timedelta(days=1))
+    if f_producto:
+        where.append(
+            "EXISTS (SELECT 1 FROM venta_detalles dd"
+            " WHERE dd.venta_id = v.id AND dd.producto_id = %s)"
+        )
+        params.append(f_producto)
+    if total_min is not None:
+        where.append("v.total >= %s")
+        params.append(total_min)
+    if total_max is not None:
+        where.append("v.total <= %s")
+        params.append(total_max)
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+
+    filas = db.query(
+        f"""
+        SELECT v.id, v.fecha, v.total,
+               COUNT(d.id) AS items,
+               COALESCE(SUM(d.cantidad), 0) AS unidades,
+               COALESCE(string_agg(p.nombre || ' ×' || d.cantidad::text, ', ' ORDER BY d.id), '')
+                   AS detalle
+        FROM ventas v
+        LEFT JOIN venta_detalles d ON d.venta_id = v.id
+        LEFT JOIN productos p ON p.id = d.producto_id
+        {where_sql}
+        GROUP BY v.id
+        ORDER BY v.fecha DESC, v.id DESC
+        LIMIT {VENTAS_LIST_LIMIT}
+        """,
+        tuple(params),
+    )
+    resumen = db.query_one(
+        f"SELECT COUNT(*) AS n, COALESCE(SUM(v.total), 0) AS suma FROM ventas v{where_sql}",
+        tuple(params),
+    )
+
+    f = {
+        "desde": request.args.get("desde", ""),
+        "hasta": request.args.get("hasta", ""),
+        "n": n_venta,
+        "producto_id": f_producto,
+        "total_min": request.args.get("total_min", ""),
+        "total_max": request.args.get("total_max", ""),
+    }
+    filtros_activos = sum(
+        bool(x) for x in (n_venta, desde, hasta, f_producto, total_min, total_max)
+    )
+    return render_template(
+        "ventas.html",
+        ventas=filas, resumen=resumen, f=f, filtros_activos=filtros_activos,
+        productos=db.query("SELECT id, nombre FROM productos ORDER BY LOWER(nombre)"),
+        truncado=len(filas) == VENTAS_LIST_LIMIT,
+    )
 
 
 @app.route("/ventas/nueva")
@@ -648,18 +853,21 @@ def venta_crear():
                 )
 
             cur.execute("UPDATE ventas SET total = %s WHERE id = %s", (total, venta_id))
-        flash(f"Venta #{venta_id} registrada por {money(total)}.", "ok")
-        return redirect(url_for("reportes"))
+            # La venta ingresa plata a la caja
+            registrar_caja(cur, "VENTA", total, f"Venta #{venta_id}")
+        flash(f"Venta #{venta_id} registrada por {money(total)}. Sumó a la caja.", "ok")
+        return redirect(url_for("ventas"))
     except ValueError as exc:
         flash(str(exc), "err")
         return redirect(url_for("venta_nueva"))
 
 
-@app.route("/ventas/<int:vid>/anular", methods=["POST"])
-def venta_anular(vid):
+@app.route("/ventas/<int:vid>/eliminar", methods=["POST"])
+def venta_eliminar(vid):
+    """Elimina la venta: devuelve el stock y descuenta su total de la caja."""
     try:
         with db.transaction() as cur:
-            cur.execute("SELECT id FROM ventas WHERE id = %s FOR UPDATE", (vid,))
+            cur.execute("SELECT id, total FROM ventas WHERE id = %s FOR UPDATE", (vid,))
             venta = cur.fetchone()
             if not venta:
                 raise ValueError("La venta no existe.")
@@ -677,13 +885,63 @@ def venta_anular(vid):
                     """INSERT INTO movimientos_stock
                        (producto_id, tipo, cantidad, observacion)
                        VALUES (%s, 'VENTA', %s, %s)""",
-                    (d["producto_id"], d["cantidad"], f"Anulación venta #{vid}"),
+                    (d["producto_id"], d["cantidad"], f"Eliminación venta #{vid}"),
                 )
+            # Revés contable: el dinero de la venta sale de la caja
+            registrar_caja(
+                cur, "VENTA", -Decimal(venta["total"]),
+                f"Eliminación venta #{vid}",
+            )
             cur.execute("DELETE FROM ventas WHERE id = %s", (vid,))  # detalles: CASCADE
-        flash(f"Venta #{vid} anulada; el stock volvió a los productos.", "ok")
+        flash(
+            f"Venta #{vid} eliminada: el stock volvió y se descontó "
+            f"{money(venta['total'])} de la caja.",
+            "ok",
+        )
     except ValueError as exc:
         flash(str(exc), "err")
-    return redirect(request.referrer or url_for("reportes"))
+    return redirect(request.referrer or url_for("ventas"))
+
+
+# ----------------------------------------------------------------------- caja
+
+@app.route("/caja")
+def caja():
+    movimientos = db.query(
+        "SELECT * FROM movimientos_caja ORDER BY fecha DESC, id DESC LIMIT 50"
+    )
+    totales = db.query_one(
+        """
+        SELECT COALESCE(SUM(monto) FILTER (WHERE tipo = 'VENTA'), 0) AS ventas,
+               COALESCE(SUM(monto) FILTER (WHERE tipo = 'REPOSICION'), 0) AS reposiciones,
+               COALESCE(SUM(monto) FILTER (WHERE tipo = 'AJUSTE'), 0) AS ajustes,
+               COUNT(*) AS operaciones
+        FROM movimientos_caja
+        """
+    )
+    return render_template("caja.html", movimientos=movimientos, totales=totales)
+
+
+@app.route("/caja/ajustar", methods=["POST"])
+def caja_ajustar():
+    """Ajuste manual del dinero disponible, sin tocar la lógica de negocio."""
+    accion = request.form.get("accion")
+    monto = dec(request.form.get("monto"))
+    obs = (request.form.get("observacion") or "").strip()[:200] or None
+
+    if accion not in ("sumar", "restar") or monto is None or monto <= 0:
+        flash("Indicá un monto mayor que 0 y elegí sumar o restar.", "err")
+        return redirect(url_for("caja"))
+
+    signed = monto if accion == "sumar" else -monto
+    with db.transaction() as cur:
+        registrar_caja(cur, "AJUSTE", signed, "Ajuste manual", obs)
+    flash(
+        f"Ajuste de caja: {money(signed)}."
+        + (f" Motivo: {obs}." if obs else ""),
+        "ok",
+    )
+    return redirect(url_for("caja"))
 
 
 # -------------------------------------------------------------------- reportes
@@ -695,7 +953,7 @@ def reportes():
     f_producto = to_int(request.args.get("producto_id"))
     f_categoria = to_int(request.args.get("categoria_id"))
     f_marca = to_int(request.args.get("marca_id"))
-    f_sabor = to_int(request.args.get("sabor_id"))
+    f_sabor = ids_list(request.args.getlist("sabor_id"))
 
     where = []
     params = []
@@ -703,8 +961,6 @@ def reportes():
         where.append("v.fecha >= %s")
         params.append(desde)
     if hasta:
-        from datetime import timedelta
-
         where.append("v.fecha < %s")
         params.append(hasta + timedelta(days=1))  # incluye todo el día "hasta"
     if f_producto:
@@ -717,7 +973,10 @@ def reportes():
         where.append("p.marca_id = %s")
         params.append(f_marca)
     if f_sabor:
-        where.append("p.sabor_id = %s")
+        where.append(
+            "EXISTS (SELECT 1 FROM producto_sabores psx"
+            " WHERE psx.producto_id = p.id AND psx.sabor_id = ANY(%s))"
+        )
         params.append(f_sabor)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
@@ -751,30 +1010,44 @@ def reportes():
         tuple(params),
     )
 
+    mw = ["m.tipo IN ('INGRESO', 'AJUSTE')"]
+    mp = []
+    if desde:
+        mw.append("m.fecha >= %s")
+        mp.append(desde)
+    if hasta:
+        mw.append("m.fecha < %s")
+        mp.append(hasta + timedelta(days=1))
+    if f_producto:
+        mw.append("p.id = %s")
+        mp.append(f_producto)
+    if f_categoria:
+        mw.append("p.categoria_id = %s")
+        mp.append(f_categoria)
+    if f_marca:
+        mw.append("p.marca_id = %s")
+        mp.append(f_marca)
+    if f_sabor:
+        mw.append(
+            "EXISTS (SELECT 1 FROM producto_sabores psx"
+            " WHERE psx.producto_id = p.id AND psx.sabor_id = ANY(%s))"
+        )
+        mp.append(f_sabor)
+
     movimientos = db.query(
-        """
+        f"""
         SELECT m.tipo,
                COUNT(*) AS operaciones,
                COALESCE(SUM(ABS(m.cantidad)), 0) AS unidades
         FROM movimientos_stock m
         JOIN productos p ON p.id = m.producto_id
-        WHERE m.tipo IN ('INGRESO', 'AJUSTE')
-          AND (%s::date IS NULL OR m.fecha >= %s::date)
-          AND (%s::date IS NULL OR m.fecha < %s::date)
-          AND (%s::int IS NULL OR p.id = %s::int)
-          AND (%s::int IS NULL OR p.categoria_id = %s::int)
-          AND (%s::int IS NULL OR p.marca_id = %s::int)
-          AND (%s::int IS NULL OR p.sabor_id = %s::int)
+        WHERE {" AND ".join(mw)}
         GROUP BY m.tipo
         """,
-        (
-            desde, desde, hasta, hasta_plus1(hasta),
-            f_producto, f_producto, f_categoria, f_categoria,
-            f_marca, f_marca, f_sabor, f_sabor,
-        ),
+        tuple(mp),
     )
 
-    # Últimas ventas (para anular rápido)
+    # Últimas ventas (para eliminar rápido)
     recientes = db.query(
         """
         SELECT v.id, v.fecha, v.total, COUNT(d.id) AS items,
@@ -783,7 +1056,7 @@ def reportes():
         LEFT JOIN venta_detalles d ON d.venta_id = v.id
         GROUP BY v.id
         ORDER BY v.fecha DESC, v.id DESC
-        LIMIT 12
+        LIMIT 8
         """
     )
 
@@ -804,14 +1077,6 @@ def reportes():
             "sabor_id": f_sabor,
         },
     )
-
-
-def hasta_plus1(hasta):
-    if not hasta:
-        return None
-    from datetime import timedelta
-
-    return hasta + timedelta(days=1)
 
 
 # ---------------------------------------------------------------------- arranque

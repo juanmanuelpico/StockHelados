@@ -1,0 +1,52 @@
+/* Stock Helados — estilos del combo buscable (static/combo.js) */
+.combo { position: relative; }
+
+.combo-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; min-height: 46px; padding: 8px 12px;
+  background: #fff; border: 1px solid #cbd5e1; border-radius: 0.75rem;
+  cursor: pointer; text-align: left;
+}
+.combo-box:focus { outline: 2px solid #38bdf8; outline-offset: 1px; }
+.combo-label {
+  display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+  min-width: 0; font-size: 14px; font-weight: 600; color: #334155;
+}
+.combo-ph { color: #94a3b8; font-weight: 500; }
+.combo-caret { color: #64748b; font-size: 12px; flex-shrink: 0; }
+
+.combo-panel {
+  position: absolute; z-index: 50; left: 0; right: 0; top: calc(100% + 4px);
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 0.75rem;
+  box-shadow: 0 10px 25px rgba(2, 132, 199, 0.18); padding: 8px;
+}
+.combo-panel.hidden { display: none; }
+
+.combo-search {
+  width: 100%; border: 1px solid #cbd5e1; border-radius: 0.6rem;
+  padding: 9px 10px; font-size: 15px; margin-bottom: 6px; background: #fff;
+}
+.combo-search:focus { outline: 2px solid #38bdf8; }
+
+.combo-list { max-height: 14rem; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.combo-item {
+  padding: 10px 12px; border-radius: 0.6rem;
+  font-size: 15px; font-weight: 500; color: #334155; cursor: pointer;
+}
+.combo-item:hover, .combo-item:active { background: #e0f2fe; }
+.combo-item.activo { background: #f0f9ff; color: #0369a1; font-weight: 700; }
+.combo-clear { color: #94a3b8; font-style: italic; }
+.combo-new { color: #0284c7; font-weight: 700; }
+.combo-empty { padding: 10px 12px; color: #94a3b8; font-size: 14px; }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: #e0f2fe; color: #0369a1; border-radius: 999px;
+  padding: 3px 5px 3px 10px; font-size: 13px; font-weight: 700;
+}
+.chip i { font-style: normal; opacity: 0.7; font-weight: 500; }
+.chip-x {
+  border: none; background: rgba(3, 105, 161, 0.14); color: #0369a1;
+  width: 22px; height: 22px; border-radius: 999px;
+  font-size: 12px; line-height: 1; cursor: pointer; flex-shrink: 0;
+}

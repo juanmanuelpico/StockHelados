@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_macros.html" import combo %}
+{% block title %}Ventas{% endblock %}
+
+{% block header_right %}
+  <a href="{{ url_for('venta_nueva') }}"
+     class="bg-white/20 active:bg-white/30 rounded-full px-4 py-1.5 text-sm font-bold">+ Agregar</a>
+{% endblock %}
+
+{% block content %}
+  <h2 class="font-bold text-lg mb-2">🧾 Ventas</h2>
+
+  <!-- ============ FILTROS ============ -->
+  <form method="get" action="{{ url_for('ventas') }}" id="form-filtros" class="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+    <div class="grid grid-cols-2 gap-3">
+      <label class="block">
+        <span class="text-xs font-semibold text-slate-500">Desde</span>
+        <input name="desde" type="date" value="{{ f.desde }}"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base">
+      </label>
+      <label class="block">
+        <span class="text-xs font-semibold text-slate-500">Hasta</span>
+        <input name="hasta" type="date" value="{{ f.hasta }}"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base">
+      </label>
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="block">
+        <span class="text-xs font-semibold text-slate-500">N.º de venta</span>
+        <input name="n" type="number" inputmode="numeric" min="1" value="{{ f.n or '' }}"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base" placeholder="ej. 12">
+      </label>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="block">
+          <span class="text-xs font-semibold text-slate-500">Total ≥</span>
+          <input name="total_min" inputmode="decimal" step="0.01" min="0" value="{{ f.total_min }}"
+                 class="mt-1 w-full rounded-xl border border-slate-300 px-2 py-2.5 text-base" placeholder="$">
+        </label>
+        <label class="block">
+          <span class="text-xs font-semibold text-slate-500">Total ≤</span>
+          <input name="total_max" inputmode="decimal" step="0.01" min="0" value="{{ f.total_max }}"
+                 class="mt-1 w-full rounded-xl border border-slate-300 px-2 py-2.5 text-base" placeholder="$">
+        </label>
+      </div>
+    </div>
+    <div>
+      <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Producto</span>
+      {{ combo('producto_id', productos, [f.producto_id] if f.producto_id else [],
+               placeholder='Producto: todos', permitir_limpiar=true) }}
+    </div>
+    <div class="flex gap-2">
+      <button class="flex-1 rounded-xl bg-sky-500 text-white font-bold py-3 active:bg-sky-600">Aplicar</button>
+      <a href="{{ url_for('ventas') }}" class="flex-1 text-center rounded-xl bg-slate-200 text-slate-600 font-bold py-3">Limpiar</a>
+    </div>
+  </form>
+
+  <!-- ============ RESUMEN ============ -->
+  <div class="flex items-center justify-between mt-4 px-1">
+    <p class="text-sm text-slate-500 font-semibold">
+      {{ resumen.n }} venta{{ 's' if resumen.n != 1 }}
+      {% if filtros_activos %}con estos filtros{% else %}en total{% endif %}
+      {% if truncado %} · mostrando {{ ventas|length }} más recientes{% endif %}
+    </p>
+    <span class="text-lg font-extrabold text-emerald-600">{{ resumen.suma | money }}</span>
+  </div>
+
+  <!-- ============ LISTADO ============ -->
+  {% if not ventas %}
+    <div class="bg-white rounded-2xl p-6 text-center text-slate-500 shadow-sm mt-2">
+      {% if filtros_activos %}
+        Sin ventas con estos filtros.<br>
+        <a href="{{ url_for('ventas') }}"
+           class="inline-block mt-3 rounded-xl bg-sky-500 text-white font-bold px-5 py-3">🧹 Limpiar filtros</a>
+      {% else %}
+        Todavía no hay ventas registradas.<br>
+        <a href="{{ url_for('venta_nueva') }}" class="text-sky-600 font-bold">Crear la primera →</a>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <div class="space-y-3 mt-2">
+    {% for v in ventas %}
+      <div class="bg-white rounded-2xl shadow-sm p-4">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-bold text-base">#{{ v.id }} <span class="text-slate-400 font-semibold text-sm">· {{ v.fecha.strftime('%d/%m/%y %H:%M') }}</span></div>
+            <p class="text-xs text-slate-500 mt-1 leading-snug">
+              {{ v.items }} ítem{{ 's' if v.items != 1 }} · {{ v.unidades }} unidad{{ 'es' if v.unidades != 1 }}
+            </p>
+            {% if v.detalle %}
+              <p class="text-xs text-slate-600 mt-1">{{ v.detalle }}</p>
+            {% endif %}
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-xl font-extrabold text-emerald-600">{{ v.total | money }}</div>
+          </div>
+        </div>
+        <div class="mt-3 flex justify-end">
+          <form method="post" action="{{ url_for('venta_eliminar', vid=v.id) }}"
+                data-msg="¿Eliminar venta #{{ v.id }} de {{ v.total | money }}?&#10;Vuelve el stock a los productos y se descuenta ese importe de la caja."
+                onsubmit="return confirm(this.getAttribute('data-msg'))"
+                class="contents">
+            <button class="rounded-xl bg-rose-100 text-rose-600 font-bold px-4 py-2.5 text-sm active:bg-rose-200">
+              🗑 Eliminar venta
+            </button>
+          </form>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <!-- CTA principal de alta -->
+  <a href="{{ url_for('venta_nueva') }}"
+     class="block mt-5 w-full rounded-2xl bg-sky-500 text-white text-center text-lg font-bold py-4 active:bg-sky-600 shadow">
+    ➕ Agregar venta
+  </a>
+{% endblock %}

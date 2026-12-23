@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#0ea5e9">
   <title>{% block title %}Stock Helados{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='combo.css') }}">
+  <script src="{{ url_for('static', filename='combo.js') }}"></script>
   <style>
     body { -webkit-tap-highlight-color: transparent; }
     input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
@@ -15,9 +17,14 @@
 
   <!-- Header -->
   <header class="sticky top-0 z-20 bg-sky-500 text-white shadow">
-    <div class="px-4 py-3 flex items-center justify-between">
+    <div class="px-4 py-3 flex items-center justify-between gap-2">
       <h1 class="text-lg font-bold tracking-tight">🍦 Stock Helados</h1>
-      {% block header_right %}{% endblock %}
+      <div class="flex items-center gap-2 min-w-0">
+        {% block header_right %}{% endblock %}
+        <a href="{{ url_for('caja') }}"
+           class="shrink-0 bg-white/20 active:bg-white/30 rounded-full px-3 py-1.5 text-sm font-bold"
+           title="Dinero disponible">💵 {{ g.saldo_caja | money }}</a>
+      </div>
     </div>
   </header>
 
@@ -43,25 +50,30 @@
   <!-- Bottom Nav fija -->
   <nav class="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(0,0,0,0.06)]"
        style="padding-bottom: env(safe-area-inset-bottom);">
-    <div class="max-w-lg mx-auto grid grid-cols-4">
+    <div class="max-w-lg mx-auto grid grid-cols-5">
       {% set path = request.path %}
       <a href="{{ url_for('productos') }}"
-         class="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold
+         class="flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-semibold
                 {{ 'text-sky-600' if path.startswith('/productos') else 'text-slate-400' }}">
         <span class="text-xl leading-none">📦</span> Productos
       </a>
-      <a href="{{ url_for('venta_nueva') }}"
-         class="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold
+      <a href="{{ url_for('ventas') }}"
+         class="flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-semibold
                 {{ 'text-sky-600' if path.startswith('/ventas') else 'text-slate-400' }}">
-        <span class="text-xl leading-none">🛒</span> Venta
+        <span class="text-xl leading-none">🛒</span> Ventas
+      </a>
+      <a href="{{ url_for('caja') }}"
+         class="flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-semibold
+                {{ 'text-sky-600' if path.startswith('/caja') else 'text-slate-400' }}">
+        <span class="text-xl leading-none">💵</span> Caja
       </a>
       <a href="{{ url_for('reportes') }}"
-         class="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold
+         class="flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-semibold
                 {{ 'text-sky-600' if path.startswith('/reportes') else 'text-slate-400' }}">
         <span class="text-xl leading-none">📊</span> Reportes
       </a>
       <a href="{{ url_for('configuracion') }}"
-         class="flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold
+         class="flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-semibold
                 {{ 'text-sky-600' if path.startswith('/configuracion') else 'text-slate-400' }}">
         <span class="text-xl leading-none">⚙️</span> Config
       </a>

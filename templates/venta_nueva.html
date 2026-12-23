@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Nueva venta{% endblock %}
 
+{% block header_right %}
+  <a href="{{ url_for('ventas') }}"
+     class="bg-white/20 active:bg-white/30 rounded-full px-4 py-1.5 text-sm font-bold">🧾 Ventas</a>
+{% endblock %}
+
 {% block content %}
   <form method="post" action="{{ url_for('venta_crear') }}" id="form-venta">
     <h2 class="font-bold text-lg mb-1">🛒 Cargar venta</h2>
@@ -28,7 +33,7 @@
   <template id="row-tpl">
     <div class="venta-row bg-white rounded-2xl shadow-sm p-3 space-y-2">
       <div class="flex gap-2 items-start">
-        <select name="producto_id" class="sel flex-1 rounded-xl border border-slate-300 bg-white px-2 py-3 text-sm" required></select>
+        <div class="sel flex-1 min-w-0"></div>
         <button type="button" class="rm shrink-0 rounded-xl bg-rose-100 text-rose-600 font-bold w-11 h-11">✕</button>
       </div>
       <div class="grid grid-cols-2 gap-2">
@@ -53,8 +58,8 @@
 <script>
   const PRODUCTOS = [
     {% for p in productos %}
-      { id: {{ p.id }}, nombre: {{ p.nombre | tojson }}, precio: {{ p.precio_venta }},
-        stock: {{ p.stock_actual }} },
+      { id: {{ p.id }}, nombre: {{ p.nombre | tojson }}, sabores: {{ p.sabores | tojson }},
+        precio: {{ p.precio_venta }}, stock: {{ p.stock_actual }} },
     {% endfor %}
   ];
 
@@ -62,38 +67,44 @@
     return '$ ' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   }
 
-  function optionsHTML() {
-    return '<option value="">Elegí un producto…</option>' + PRODUCTOS.map(p =>
-      `<option value="${p.id}" data-precio="${p.precio}" data-stock="${p.stock}">` +
-      `${p.nombre} (${p.stock} en stock)</option>`).join('');
-  }
+  // Opciones para el combo buscable de cada fila
+  const OPCIONES = PRODUCTOS.map(p => ({
+    id: p.id,
+    nombre: p.nombre + (p.sabores ? ` (${p.sabores})` : '') + ` — ${p.stock} u.`,
+  }));
 
   function addRow() {
     const tpl = document.getElementById('row-tpl');
     const node = tpl.content.cloneNode(true);
     const row = node.querySelector('.venta-row');
     const sel = row.querySelector('.sel');
-    sel.innerHTML = optionsHTML();
-    sel.addEventListener('change', () => {
-      const opt = sel.selectedOptions[0];
-      if (opt && opt.dataset.precio) {
-        row.querySelector('.prc').value = parseFloat(opt.dataset.precio).toFixed(2);
-        row.querySelector('.qty').max = opt.dataset.stock;
+    sel.classList.add('combo');
+    sel.dataset.name = 'producto_id';
+    sel.dataset.align = '1';           // mantiene el hidden '' cuando no hay elección
+    sel.dataset.clear = '1';
+    sel.dataset.placeholder = 'Buscar producto por nombre…';
+    sel.dataset.options = JSON.stringify(OPCIONES);
+    sel.addEventListener('combo-change', () => {
+      const hidden = sel.querySelector('input[type=hidden]');
+      const p = PRODUCTOS.find(x => String(x.id) === (hidden ? hidden.value : ''));
+      row._producto = p || null;
+      if (p) {
+        row.querySelector('.prc').value = p.precio.toFixed ? p.precio.toFixed(2) : p.precio;
+        row.querySelector('.qty').max = p.stock;
       }
       refresh();
     });
     row.querySelector('.rm').addEventListener('click', () => { row.remove(); refresh(); });
     row.querySelectorAll('.qty, .prc').forEach(i => i.addEventListener('input', refresh));
     document.getElementById('items').appendChild(node);
+    Combo.init(sel);
     refresh();
   }
 
   function refresh() {
     let total = 0, invalid = false, filled = 0;
     document.querySelectorAll('.venta-row').forEach(row => {
-      const sel = row.querySelector('.sel');
-      const opt = sel.selectedOptions[0];
-      const p = PRODUCTOS.find(x => String(x.id) === sel.value);
+      const p = row._producto;
       const cant = parseInt(row.querySelector('.qty').value || '0', 10);
       const precio = parseFloat(row.querySelector('.prc').value || '0');
       const info = row.querySelector('.info');

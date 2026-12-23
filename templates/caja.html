@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Caja{% endblock %}
+
+{% block content %}
+  <h2 class="font-bold text-lg mb-3">💵 Dinero disponible</h2>
+
+  <!-- Saldo actual -->
+  <div class="bg-sky-500 text-white rounded-2xl shadow p-5 text-center">
+    <div class="text-xs font-bold uppercase tracking-widest opacity-80">Saldo en caja</div>
+    <div class="text-4xl font-extrabold mt-1">{{ g.saldo_caja | money }}</div>
+    <div class="text-xs opacity-80 mt-2">Se actualiza con cada venta (+), reposición (−) y ajuste manual</div>
+  </div>
+
+  <!-- Totales por tipo -->
+  <div class="grid grid-cols-3 gap-2 mt-4">
+    <div class="bg-white rounded-2xl shadow-sm p-3 text-center">
+      <div class="text-base font-extrabold text-emerald-600 leading-tight">{{ totales.ventas | money }}</div>
+      <div class="text-[11px] text-slate-500">Ventas</div>
+    </div>
+    <div class="bg-white rounded-2xl shadow-sm p-3 text-center">
+      <div class="text-base font-extrabold text-rose-600 leading-tight">{{ totales.reposiciones | money }}</div>
+      <div class="text-[11px] text-slate-500">Reposiciones</div>
+    </div>
+    <div class="bg-white rounded-2xl shadow-sm p-3 text-center">
+      <div class="text-base font-extrabold text-amber-600 leading-tight">{{ totales.ajustes | money }}</div>
+      <div class="text-[11px] text-slate-500">Ajustes</div>
+    </div>
+  </div>
+
+  <!-- Ajuste manual -->
+  <form method="post" action="{{ url_for('caja_ajustar') }}"
+        class="bg-white rounded-2xl shadow-sm p-4 mt-4 space-y-3">
+    <h3 class="font-bold text-amber-600">🔧 Ajustar dinero</h3>
+    <p class="text-xs text-slate-500 -mt-1">Para corregir el saldo sin tocar ventas ni stock (efectivo contado, retiros, aportes…).</p>
+    <div class="grid grid-cols-2 gap-3">
+      <label class="block">
+        <span class="text-sm font-semibold text-slate-600">Monto *</span>
+        <input name="monto" type="number" inputmode="decimal" step="0.01" min="0.01" required
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" placeholder="0,00">
+      </label>
+      <label class="block">
+        <span class="text-sm font-semibold text-slate-600">Motivo (opcional)</span>
+        <input name="observacion" maxlength="200"
+               class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" placeholder="Conteo físico">
+      </label>
+    </div>
+    <div class="grid grid-cols-2 gap-2">
+      <button type="submit" name="accion" value="sumar"
+              class="rounded-xl bg-emerald-500 text-white font-bold py-3.5 active:bg-emerald-600">
+        ➕ Sumar
+      </button>
+      <button type="submit" name="accion" value="restar"
+              class="rounded-xl bg-rose-500 text-white font-bold py-3.5 active:bg-rose-600">
+        ➖ Restar
+      </button>
+    </div>
+  </form>
+
+  <!-- Movimientos -->
+  <div class="bg-white rounded-2xl shadow-sm p-4 mt-4">
+    <h3 class="font-bold mb-2">🕓 Últimos movimientos{{ ' (mostrando 50 de ' ~ totales.operaciones ~ ')' if totales.operaciones > 50 else '' }}</h3>
+    {% if not movimientos %}
+      <p class="text-sm text-slate-400">Sin movimientos todavía. Registrá una venta o hacé un ajuste.</p>
+    {% endif %}
+    <ul class="divide-y divide-slate-100">
+      {% for m in movimientos %}
+        <li class="py-2.5 flex items-center gap-3">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0
+                       {{ 'bg-emerald-500' if m.monto > 0 else 'bg-rose-500' }}"></span>
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-semibold">
+              {{ {'VENTA': '🛒 Venta', 'REPOSICION': '📦 Reposición', 'AJUSTE': '🔧 Ajuste'}[m.tipo] }}
+              {% if m.referencia %}<span class="text-slate-400 font-normal">· {{ m.referencia }}</span>{% endif %}
+            </div>
+            {% if m.observacion %}<div class="text-xs text-slate-500 truncate">{{ m.observacion }}</div>{% endif %}
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-sm font-extrabold {{ 'text-emerald-600' if m.monto > 0 else 'text-rose-600' }}">
+              {{ ('+' if m.monto > 0 else '−') ~ (m.monto | abs | money) }}
+            </div>
+            <div class="text-[11px] text-slate-400">{{ m.fecha.strftime('%d/%m %H:%M') }}</div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endblock %}

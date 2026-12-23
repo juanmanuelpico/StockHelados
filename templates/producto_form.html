@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import combo %}
 {% set p = producto %}
 {% block title %}{{ 'Editar producto' if p else 'Nuevo producto' }}{% endblock %}
 
@@ -15,32 +16,39 @@
                placeholder="Palito de agua Limón Grido">
       </label>
 
-      <!-- Catálogos con alta rápida -->
-      {% for clave, etiqueta, seleccion in [
-          ('categoria', 'Categoría', p.categoria_id if p else None),
-          ('marca', 'Marca', p.marca_id if p else None),
-          ('sabor', 'Sabor', p.sabor_id if p else None)
-      ] %}
+      <!-- Catálogos con buscador y alta rápida (escribir el nombre y tocar "➕ Crear") -->
       <div>
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-semibold text-slate-600">{{ etiqueta }}</span>
-          <button type="button" onclick="toggleNuevo('{{ clave }}')"
-                  class="text-sky-600 text-sm font-bold">+ {{ etiqueta|lower }}</button>
-        </div>
-        <select name="{{ clave }}_id"
-                class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-base focus:outline-none focus:ring-2 focus:ring-sky-400">
-          <option value="">— Sin {{ etiqueta|lower }} —</option>
-          {% for op in selects[clave ~ 's'] %}
-            <option value="{{ op.id }}" {{ 'selected' if seleccion == op.id }}>{{ op.nombre }}</option>
-          {% endfor %}
-        </select>
-        <div id="nuevo-{{ clave }}" class="hidden mt-2 flex gap-2">
-          <input name="{{ clave }}_nueva" placeholder="Nombre de {{ etiqueta|lower }} nueva"
-                 class="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-base">
-          <span class="self-center text-xs text-slate-400">seleccioná<br>"— Sin —"</span>
+        <span class="text-sm font-semibold text-slate-600">Categoría</span>
+        <div class="mt-1">
+          {{ combo('categoria_id', selects.categorias,
+                   [p.categoria_id] if p and p.categoria_id else [],
+                   crear=true, nombre_nuevo='categoria_nueva',
+                   placeholder='Buscar o elegir categoría…') }}
         </div>
       </div>
-      {% endfor %}
+
+      <div>
+        <span class="text-sm font-semibold text-slate-600">Marca</span>
+        <div class="mt-1">
+          {{ combo('marca_id', selects.marcas,
+                   [p.marca_id] if p and p.marca_id else [],
+                   crear=true, nombre_nuevo='marca_nueva',
+                   placeholder='Buscar o elegir marca…') }}
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-semibold text-slate-600">Sabores</span>
+          <span class="text-xs text-slate-400">podés elegir varios</span>
+        </div>
+        <div class="mt-1">
+          {{ combo('sabor_ids', selects.sabores, sabores_seleccionados or [],
+                   multiple=true, crear=true, nombre_nuevo='sabor_nueva',
+                   permitir_limpiar=false,
+                   placeholder='Buscar sabores… (0 o más)') }}
+        </div>
+      </div>
     </div>
 
     <div class="bg-white rounded-2xl shadow-sm p-4 space-y-4">
@@ -64,7 +72,7 @@
         <span class="text-sm font-semibold text-slate-600">Stock inicial</span>
         <input name="stock_inicial" inputmode="numeric" min="0" type="number"
                class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base" placeholder="0">
-        <span class="text-xs text-slate-400">Se registra como ingreso con el precio de costo.</span>
+        <span class="text-xs text-slate-400">Se registra como ingreso con el precio de costo y descuenta ese importe de la caja.</span>
       </label>
       {% endif %}
 
@@ -89,19 +97,4 @@
     </button>
     <a href="{{ url_for('productos') }}" class="block text-center text-slate-500 font-semibold py-2">Cancelar</a>
   </form>
-{% endblock %}
-
-{% block scripts %}
-<script>
-  function toggleNuevo(clave) {
-    const el = document.getElementById('nuevo-' + clave);
-    el.classList.toggle('hidden');
-    if (!el.classList.contains('hidden')) {
-      el.querySelector('input').focus();
-      // Para usar la alta rápida, dejar el select en "— Sin —"
-      const sel = document.querySelector(`select[name="${clave}_id"]`);
-      sel.value = '';
-    }
-  }
-</script>
 {% endblock %}

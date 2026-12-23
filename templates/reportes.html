@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import combo %}
 {% block title %}Reportes{% endblock %}
 {% set s = selects %}
 
@@ -20,30 +21,26 @@
       </label>
     </div>
     <div class="grid grid-cols-2 gap-3">
-      <select name="categoria_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
-        <option value="">Categoría: todas</option>
-        {% for c in s.categorias %}
-          <option value="{{ c.id }}" {{ 'selected' if f.categoria_id == c.id }}>{{ c.nombre }}</option>
-        {% endfor %}
-      </select>
-      <select name="marca_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
-        <option value="">Marca: todas</option>
-        {% for m in s.marcas %}
-          <option value="{{ m.id }}" {{ 'selected' if f.marca_id == m.id }}>{{ m.nombre }}</option>
-        {% endfor %}
-      </select>
-      <select name="sabor_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
-        <option value="">Sabor: todos</option>
-        {% for sb in s.sabores %}
-          <option value="{{ sb.id }}" {{ 'selected' if f.sabor_id == sb.id }}>{{ sb.nombre }}</option>
-        {% endfor %}
-      </select>
-      <select name="producto_id" class="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
-        <option value="">Producto: todos</option>
-        {% for p in productos %}
-          <option value="{{ p.id }}" {{ 'selected' if f.producto_id == p.id }}>{{ p.nombre }}</option>
-        {% endfor %}
-      </select>
+      <div>
+        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Categoría</span>
+        {{ combo('categoria_id', s.categorias, [f.categoria_id] if f.categoria_id else [],
+                 placeholder='Categoría: todas') }}
+      </div>
+      <div>
+        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Marca</span>
+        {{ combo('marca_id', s.marcas, [f.marca_id] if f.marca_id else [],
+                 placeholder='Marca: todas') }}
+      </div>
+      <div class="col-span-2">
+        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Sabores · tocá varios (OR)</span>
+        {{ combo('sabor_id', s.sabores, f.sabor_id, multiple=true,
+                 placeholder='Sabores: todos', permitir_limpiar=false) }}
+      </div>
+      <div class="col-span-2">
+        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Producto</span>
+        {{ combo('producto_id', productos, [f.producto_id] if f.producto_id else [],
+                 placeholder='Producto: todos') }}
+      </div>
     </div>
     <div class="flex gap-2">
       <button class="flex-1 rounded-xl bg-sky-500 text-white font-bold py-3 active:bg-sky-600">Aplicar</button>
@@ -108,7 +105,10 @@
 
   <!-- Últimas ventas -->
   <div class="bg-white rounded-2xl shadow-sm p-4 mt-4">
-    <h3 class="font-bold mb-2">🧾 Últimas ventas</h3>
+    <div class="flex items-center justify-between mb-2">
+      <h3 class="font-bold">🧾 Últimas ventas</h3>
+      <a href="{{ url_for('ventas') }}" class="text-sky-600 text-sm font-bold">Ver todas →</a>
+    </div>
     {% if not recientes %}
       <p class="text-sm text-slate-400">Todavía no hay ventas.</p>
     {% endif %}
@@ -119,10 +119,11 @@
             <div class="text-sm font-semibold">#{{ v.id }} · {{ v.total|money }}</div>
             <div class="text-xs text-slate-500">{{ v.fecha.strftime('%d/%m/%y %H:%M') }} · {{ v.items }} ítem(s) · {{ v.unidades }} u.</div>
           </div>
-          <form method="post" action="{{ url_for('venta_anular', vid=v.id) }}"
-                onsubmit="return confirm('¿Anular venta #{{ v.id }}? Devuelve el stock.')"
+          <form method="post" action="{{ url_for('venta_eliminar', vid=v.id) }}"
+                data-msg="¿Eliminar venta #{{ v.id }}? Devuelve el stock y descuenta {{ v.total|money }} de la caja."
+                onsubmit="return confirm(this.getAttribute('data-msg'))"
                 class="contents">
-            <button class="shrink-0 rounded-xl bg-rose-100 text-rose-600 font-bold px-3 py-2 text-sm active:bg-rose-200">Anular</button>
+            <button class="shrink-0 rounded-xl bg-rose-100 text-rose-600 font-bold px-3 py-2 text-sm active:bg-rose-200">Eliminar</button>
           </form>
         </li>
       {% endfor %}
