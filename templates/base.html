@@ -80,6 +80,14 @@
     </div>
   </nav>
 
+  <script>
+    // Toggle de filtros avanzados: muestra/oculta #filtros-avanzados y actualiza la etiqueta del botón.
+    function toggleFiltros(btn) {
+      const zona = document.getElementById('filtros-avanzados');
+      const oculto = zona.classList.toggle('hidden');
+      btn.textContent = oculto ? '+ filtros' : '− filtros';
+    }
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -15,41 +15,48 @@
   <form method="get" action="{{ url_for('productos') }}" id="form-filtros">
     <input type="hidden" name="todos" value="{{ f.todos }}">
 
-    <!-- Búsqueda -->
+    <!-- Búsqueda (siempre visible) -->
     <div class="flex gap-2">
       <input name="q" value="{{ f.q }}" placeholder="Buscar producto…" autocomplete="off"
              class="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-sky-400">
       <button class="rounded-xl bg-slate-700 text-white px-4 py-3 font-semibold active:bg-slate-800">🔍</button>
     </div>
 
-    <!-- Pills segmentadas de estado de stock -->
-    <div class="mt-2 grid grid-cols-4 gap-1.5">
-      {% for valor, texto in [('', 'Todos'), ('disponible', '🟢 Con stock'), ('agotado', '⚪ Sin stock'), ('bajo', '🔴 Bajo')] %}
-        {% set activo = (valor == '' and f.stock == 'todos') or f.stock == valor %}
-        <label class="select-none cursor-pointer rounded-xl px-1 py-2.5 text-center text-[13px] font-bold border transition
-                      {{ 'bg-sky-500 text-white border-sky-500 shadow' if activo else 'bg-white text-slate-500 border-slate-200 active:bg-slate-100' }}">
-          <input type="radio" name="stock" value="{{ valor if valor else 'todos' }}"
-                 class="hidden" {{ 'checked' if activo }} onchange="this.form.submit()">
-          {{ texto }}
-        </label>
-      {% endfor %}
-    </div>
+    {% set filtros_expandidos = (f.stock and f.stock != 'todos') or f.categoria_id or f.marca_id or f.sabor_id %}
+    <button type="button" onclick="toggleFiltros(this)"
+            class="mt-2 w-full rounded-xl bg-slate-100 text-slate-600 font-bold py-2.5 text-sm active:bg-slate-200">
+      {{ '− filtros' if filtros_expandidos else '+ filtros' }}</button>
 
-    <!-- Combos buscables (categoría/marca simple, sabores múltiple con OR) -->
-    <div class="mt-2 grid grid-cols-2 gap-2">
-      {% set etiquetas = [('categoria_id', selects.categorias, 'Categoría'),
-                          ('marca_id', selects.marcas, 'Marca'),
-                          ('sabor_id', selects.sabores, 'Sabores')] %}
-      {% for clave, opts, etiqueta in etiquetas %}
-        <div class="{{ 'col-span-2' if clave == 'sabor_id' else '' }}">
-          <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">{{ etiqueta }}{% if clave == 'sabor_id' %} · tocá varios{% endif %}</span>
-          {{ combo(clave, opts,
-                   ([f[clave]] if f[clave] else []) if clave != 'sabor_id' else f.sabor_id,
-                   multiple=(clave == 'sabor_id'),
-                   submit=true, permitir_limpiar=true,
-                   placeholder=etiqueta ~ ': ' ~ ('todas' if clave != 'sabor_id' else 'todos')) }}
-        </div>
-      {% endfor %}
+    <div id="filtros-avanzados" class="{{ '' if filtros_expandidos else 'hidden' }}">
+      <!-- Pills segmentadas de estado de stock -->
+      <div class="mt-2 grid grid-cols-4 gap-1.5">
+        {% for valor, texto in [('', 'Todos'), ('disponible', '🟢 Con stock'), ('agotado', '⚪ Sin stock'), ('bajo', '🔴 Bajo')] %}
+          {% set activo = (valor == '' and f.stock == 'todos') or f.stock == valor %}
+          <label class="select-none cursor-pointer rounded-xl px-1 py-2.5 text-center text-[13px] font-bold border transition
+                        {{ 'bg-sky-500 text-white border-sky-500 shadow' if activo else 'bg-white text-slate-500 border-slate-200 active:bg-slate-100' }}">
+            <input type="radio" name="stock" value="{{ valor if valor else 'todos' }}"
+                   class="hidden" {{ 'checked' if activo }} onchange="this.form.submit()">
+            {{ texto }}
+          </label>
+        {% endfor %}
+      </div>
+
+      <!-- Combos buscables (categoría/marca simple, sabores múltiple con OR) -->
+      <div class="mt-2 grid grid-cols-2 gap-2">
+        {% set etiquetas = [('categoria_id', selects.categorias, 'Categoría'),
+                            ('marca_id', selects.marcas, 'Marca'),
+                            ('sabor_id', selects.sabores, 'Sabores')] %}
+        {% for clave, opts, etiqueta in etiquetas %}
+          <div class="{{ 'col-span-2' if clave == 'sabor_id' else '' }}">
+            <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wide">{{ etiqueta }}{% if clave == 'sabor_id' %} · tocá varios{% endif %}</span>
+            {{ combo(clave, opts,
+                     ([f[clave]] if f[clave] else []) if clave != 'sabor_id' else f.sabor_id,
+                     multiple=(clave == 'sabor_id'),
+                     submit=true, permitir_limpiar=true,
+                     placeholder=etiqueta ~ ': ' ~ ('todas' if clave != 'sabor_id' else 'todos')) }}
+          </div>
+        {% endfor %}
+      </div>
     </div>
   </form>
 
