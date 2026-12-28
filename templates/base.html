@@ -11,6 +11,11 @@
   <style>
     body { -webkit-tap-highlight-color: transparent; }
     input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+    /* Details con resumen custom: alterna la etiqueta según abierto/cerrado */
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display: none; }
+    details[open] .solo-cerrado { display: none; }
+    details:not([open]) .solo-abierto { display: none; }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-dvh">

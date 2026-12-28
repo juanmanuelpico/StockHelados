@@ -15,21 +15,28 @@ import hashlib
 import json
 import os
 import socket
+import textwrap
 from datetime import date as _date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from io import BytesIO
 from pathlib import Path
 
 from dotenv import load_dotenv
 import psycopg2
 from flask import (
     Flask,
+    abort,
     flash,
     g,
+    make_response,
     redirect,
     render_template,
     request,
     url_for,
 )
+from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfgen import canvas as pdf_canvas
 
 import db
 
@@ -741,6 +748,8 @@ def ventas():
         SELECT v.id, v.fecha, v.total,
                COUNT(d.id) AS items,
                COALESCE(SUM(d.cantidad), 0) AS unidades,
+               COALESCE(SUM(d.cantidad * (d.precio_unitario - d.costo_unitario)), 0)
+                   AS ganancia,
                COALESCE(string_agg(p.nombre || ' ×' || d.cantidad::text, ', ' ORDER BY d.id), '')
                    AS detalle
         FROM ventas v
@@ -758,6 +767,40 @@ def ventas():
         tuple(params),
     )
 
+    # Líneas de cada venta listada: la tarjeta expandible muestra por producto
+    # el precio/costo unitario y la ganancia (unitaria y del total de la línea).
+    ids_venta = [f["id"] for f in filas]
+    lineas = (
+        db.query(
+            """
+            SELECT d.venta_id, COALESCE(p.nombre, 'Producto') AS nombre,
+                   d.cantidad, d.precio_unitario, d.costo_unitario
+            FROM venta_detalles d
+            LEFT JOIN productos p ON p.id = d.producto_id
+            WHERE d.venta_id = ANY(%s)
+            ORDER BY d.venta_id, d.id
+            """,
+            (ids_venta,),
+        )
+        if ids_venta
+        else []
+    )
+    detalle_por_venta = {}
+    for ln in lineas:
+        precio = Decimal(ln["precio_unitario"])
+        costo = Decimal(ln["costo_unitario"])
+        cant = Decimal(ln["cantidad"])
+        gan_unit = precio - costo
+        detalle_por_venta.setdefault(ln["venta_id"], []).append({
+            "nombre": ln["nombre"],
+            "cantidad": ln["cantidad"],
+            "precio_unitario": precio,
+            "costo_unitario": costo,
+            "ganancia_unitaria": gan_unit,
+            "subtotal": cant * precio,
+            "ganancia_linea": cant * gan_unit,
+        })
+
     f = {
         "desde": request.args.get("desde", ""),
         "hasta": request.args.get("hasta", ""),
@@ -772,6 +815,7 @@ def ventas():
     return render_template(
         "ventas.html",
         ventas=filas, resumen=resumen, f=f, filtros_activos=filtros_activos,
+        detalle_por_venta=detalle_por_venta,
         productos=db.query("SELECT id, nombre FROM productos ORDER BY LOWER(nombre)"),
         truncado=len(filas) == VENTAS_LIST_LIMIT,
     )
@@ -901,6 +945,130 @@ def venta_eliminar(vid):
     except ValueError as exc:
         flash(str(exc), "err")
     return redirect(request.referrer or url_for("ventas"))
+
+
+# ------------------------------------------------------------- ticket (PDF)
+
+TICKET_W = 80 * mm          # ancho de rollo de caja típico
+TICKET_MARGIN = 4.5 * mm    # margen lateral del ticket
+TICKET_LINE = 4.2 * mm      # alto de línea de texto (fuentes chicas)
+
+
+def _ticket_line(c, y, left, right, font, size, width):
+    """Una línea con texto a la izquierda y opcionalmente un importe alineado
+    a la derecha unido con puntos de relleno (estilo ticket de papel)."""
+    c.setFont(font, size)
+    c.drawString(TICKET_MARGIN, y, left)
+    if right is not None:
+        right_w = stringWidth(right, font, size)
+        c.drawString(TICKET_W - TICKET_MARGIN - right_w, y, right)
+        dots_from = stringWidth(left, font, size) + TICKET_MARGIN + 1.5 * mm
+        dots_to = TICKET_W - TICKET_MARGIN - right_w - 1.5 * mm
+        if dots_to > dots_from:
+            dot_w = stringWidth(". ", font, size)
+            c.drawString(dots_from, y, ". " * int((dots_to - dots_from) / dot_w))
+
+
+def _ticket_sep(width):
+    return "-" * int(width / stringWidth("-", "Helvetica", 8))
+
+
+def build_ticket_pdf(venta, items):
+    """Arma el PDF del ticket (bytes): productos con cantidad, precio unitario
+    y subtotal por línea; al pie, el total de la venta. No muestra costos ni
+    ganancias: es el comprobante para el cliente."""
+    inner_w = TICKET_W - 2 * TICKET_MARGIN
+    sep = _ticket_sep(inner_w)
+
+    nombre_chars = max(
+        1, int(inner_w / stringWidth("n", "Helvetica-Bold", 9))
+    )
+    wrapped = []  # [(nombre, [líneas envueltas], subtotal_str, precio_str)]
+    for it in items:
+        cant = int(it["cantidad"])
+        subtotal = money(Decimal(cant) * Decimal(it["precio_unitario"]))
+        wrapped.append((
+            cant,
+            textwrap.wrap(it["nombre"], nombre_chars) or ["Producto"],
+            subtotal,
+            money(it["precio_unitario"]),
+        ))
+
+    # Alto total: márgenes + encabezado (3) + separador + items + separador + total
+    n_lines = sum(len(w[1]) for w in wrapped)
+    height = (
+        7 * mm                                # margen superior
+        + 6.5 * mm + 5 * mm + 4.5 * mm        # título, fecha, separador
+        + n_lines * TICKET_LINE + len(wrapped) * 4.6 * mm  # nombres + líneas de precio
+        + 4.5 * mm                            # separador
+        + 8 * mm                              # TOTAL
+        + 6 * mm                              # margen inferior
+    )
+
+    pdf = BytesIO()
+    c = pdf_canvas.Canvas(pdf, pagesize=(TICKET_W, height))
+    y = height - 5 * mm
+
+    c.setFillColorRGB(0, 0, 0)
+    c.setFont("Helvetica-Bold", 12)
+    title = "STOCK HELADOS"
+    c.drawString((TICKET_W - stringWidth(title, "Helvetica-Bold", 12)) / 2, y, title)
+    y -= 5 * mm
+
+    meta = f"Venta #{venta['id']} · {venta['fecha'].strftime('%d/%m/%Y %H:%M')}"
+    c.setFont("Helvetica", 8)
+    c.drawString(
+        (TICKET_W - stringWidth(meta, "Helvetica", 8)) / 2, y, meta
+    )
+    y -= 4.5 * mm
+    c.setFont("Helvetica", 8)
+    c.drawString(TICKET_MARGIN, y, sep)
+    y -= 4.5 * mm
+
+    for cant, lineas_nombre, subtotal, precio_str in wrapped:
+        for i, ln in enumerate(lineas_nombre):
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(TICKET_MARGIN, y, ln)
+            y -= TICKET_LINE
+        _ticket_line(
+            c, y,
+            f" {cant} x {precio_str}",
+            subtotal,
+            "Helvetica", 9, inner_w,
+        )
+        y -= 4.6 * mm
+
+    c.setFont("Helvetica", 8)
+    c.drawString(TICKET_MARGIN, y, sep)
+    y -= 6.5 * mm
+    _ticket_line(c, y, "TOTAL", money(venta["total"]), "Helvetica-Bold", 12, inner_w)
+
+    c.showPage()
+    c.save()
+    return pdf.getvalue()
+
+
+@app.route("/ventas/<int:vid>/ticket.pdf")
+def venta_ticket(vid):
+    """Descarga del ticket de compra en PDF (solo precios de venta)."""
+    venta = db.query_one("SELECT id, fecha, total FROM ventas WHERE id = %s", (vid,))
+    if not venta:
+        abort(404)
+    items = db.query(
+        """
+        SELECT COALESCE(p.nombre, 'Producto') AS nombre, d.cantidad, d.precio_unitario
+        FROM venta_detalles d
+        LEFT JOIN productos p ON p.id = d.producto_id
+        WHERE d.venta_id = %s
+        ORDER BY d.id
+        """,
+        (vid,),
+    )
+    resp = make_response(build_ticket_pdf(venta, items))
+    resp.headers["Content-Type"] = "application/pdf"
+    resp.headers["Content-Disposition"] = f'attachment; filename="ticket-venta-{vid}.pdf"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # ----------------------------------------------------------------------- caja

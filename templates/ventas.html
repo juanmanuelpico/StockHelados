@@ -93,21 +93,58 @@
             <p class="text-xs text-slate-500 mt-1 leading-snug">
               {{ v.items }} ítem{{ 's' if v.items != 1 }} · {{ v.unidades }} unidad{{ 'es' if v.unidades != 1 }}
             </p>
-            {% if v.detalle %}
-              <p class="text-xs text-slate-600 mt-1">{{ v.detalle }}</p>
-            {% endif %}
           </div>
           <div class="text-right shrink-0">
             <div class="text-xl font-extrabold text-emerald-600">{{ v.total | money }}</div>
+            <div class="text-xs font-bold {{ 'text-emerald-600' if v.ganancia >= 0 else 'text-rose-500' }}">
+              Ganancia {{ v.ganancia | money }}</div>
           </div>
         </div>
-        <div class="mt-3 flex justify-end">
+
+        {% set lineas = detalle_por_venta.get(v.id, []) %}
+        {% if lineas %}
+          <details class="mt-2">
+            <summary class="cursor-pointer select-none rounded-xl bg-slate-100 text-center text-xs font-bold text-slate-600 py-2.5 active:bg-slate-200">
+              <span class="solo-cerrado">Ver detalle por producto ▾</span>
+              <span class="solo-abierto">Ocultar detalle ▴</span>
+            </summary>
+            <div class="mt-1 divide-y divide-slate-100">
+              {% for ln in lineas %}
+                <div class="py-2">
+                  <div class="flex justify-between gap-2">
+                    <span class="text-sm font-bold text-slate-700 leading-snug">{{ ln.nombre }}</span>
+                    <span class="text-sm font-bold text-slate-700 shrink-0">{{ ln.subtotal | money }}</span>
+                  </div>
+                  <div class="text-[11px] text-slate-500 mt-0.5">
+                    {{ ln.cantidad }} u. × {{ ln.precio_unitario | money }} · costo u. {{ ln.costo_unitario | money }}
+                  </div>
+                  <div class="flex justify-between gap-2 text-[11px] mt-0.5">
+                    <span class="text-slate-500">Ganancia u.: {{ ln.ganancia_unitaria | money }}</span>
+                    <span class="font-bold {{ 'text-emerald-600' if ln.ganancia_linea >= 0 else 'text-rose-500' }}">
+                      Ganancia línea: {{ ln.ganancia_linea | money }}</span>
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+            <div class="flex justify-between items-center text-sm font-bold border-t border-slate-200 pt-2 mt-1">
+              <span class="text-slate-600">Ganancia de la venta</span>
+              <span class="{{ 'text-emerald-600' if v.ganancia >= 0 else 'text-rose-500' }}">{{ v.ganancia | money }}</span>
+            </div>
+          </details>
+        {% elif v.detalle %}
+          <p class="text-xs text-slate-600 mt-1">{{ v.detalle }}</p>
+        {% endif %}
+
+        <div class="mt-3 flex justify-between items-center gap-2">
+          <a href="{{ url_for('venta_ticket', vid=v.id) }}"
+             class="rounded-xl bg-emerald-100 text-emerald-700 font-bold px-4 py-2.5 text-sm active:bg-emerald-200">
+            📥 Ticket PDF
+          </a>
           <form method="post" action="{{ url_for('venta_eliminar', vid=v.id) }}"
                 data-msg="¿Eliminar venta #{{ v.id }} de {{ v.total | money }}?&#10;Vuelve el stock a los productos y se descuenta ese importe de la caja."
-                onsubmit="return confirm(this.getAttribute('data-msg'))"
-                class="contents">
+                onsubmit="return confirm(this.getAttribute('data-msg'))">
             <button class="rounded-xl bg-rose-100 text-rose-600 font-bold px-4 py-2.5 text-sm active:bg-rose-200">
-              🗑 Eliminar venta
+              🗑 Eliminar
             </button>
           </form>
         </div>

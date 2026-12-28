@@ -18,9 +18,15 @@
       + Agregar producto
     </button>
 
-    <div class="bg-white rounded-2xl shadow-sm p-4 mt-4 flex items-center justify-between">
-      <span class="font-semibold text-slate-600">Total</span>
-      <span id="total" class="text-2xl font-extrabold text-emerald-600">$ 0,00</span>
+    <div class="bg-white rounded-2xl shadow-sm p-4 mt-4 space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="font-semibold text-slate-600">Total</span>
+        <span id="total" class="text-2xl font-extrabold text-emerald-600">$ 0,00</span>
+      </div>
+      <div class="flex items-center justify-between border-t border-slate-100 pt-2">
+        <span class="text-sm font-semibold text-slate-500">Ganancia de la venta</span>
+        <span id="ganancia" class="text-lg font-extrabold text-emerald-600">$ 0,00</span>
+      </div>
     </div>
 
     <button id="btn-confirmar" type="submit" disabled
@@ -46,8 +52,9 @@
           <input name="precio" type="number" inputmode="decimal" step="0.01" min="0" class="prc mt-0.5 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-base">
         </label>
       </div>
-      <div class="flex justify-between text-xs text-slate-500">
+      <div class="flex justify-between items-center gap-2 text-xs text-slate-500">
         <span class="info"></span>
+        <span class="gan font-bold"></span>
         <span class="subt font-bold text-slate-700"></span>
       </div>
     </div>
@@ -59,7 +66,7 @@
   const PRODUCTOS = [
     {% for p in productos %}
       { id: {{ p.id }}, nombre: {{ p.nombre | tojson }}, sabores: {{ p.sabores | tojson }},
-        precio: {{ p.precio_venta }}, stock: {{ p.stock_actual }} },
+        precio: {{ p.precio_venta }}, costo: {{ p.precio_costo }}, stock: {{ p.stock_actual }} },
     {% endfor %}
   ];
 
@@ -102,14 +109,20 @@
   }
 
   function refresh() {
-    let total = 0, invalid = false, filled = 0;
+    let total = 0, gananciaTotal = 0, invalid = false, filled = 0;
     document.querySelectorAll('.venta-row').forEach(row => {
       const p = row._producto;
       const cant = parseInt(row.querySelector('.qty').value || '0', 10);
       const precio = parseFloat(row.querySelector('.prc').value || '0');
       const info = row.querySelector('.info');
       const subt = row.querySelector('.subt');
-      if (!p || cant <= 0) { info.textContent = p ? 'Sin cantidad' : ''; subt.textContent = ''; return; }
+      const gan = row.querySelector('.gan');
+      if (!p || cant <= 0) {
+        info.textContent = p ? 'Sin cantidad' : '';
+        subt.textContent = '';
+        gan.textContent = '';
+        return;
+      }
       if (cant > p.stock) {
         info.textContent = `⚠️ Solo hay ${p.stock}`;
         info.className = 'info text-rose-600 font-bold';
@@ -121,9 +134,18 @@
       if (isNaN(precio) || precio < 0) invalid = true;
       const sub = cant * (isNaN(precio) ? 0 : precio);
       subt.textContent = money(sub);
-      total += sub; filled++;
+      // Ganancia real: precio editable vs costo del producto al momento de la venta
+      const ganLinea = cant * ((isNaN(precio) ? 0 : precio) - p.costo);
+      gan.textContent = 'Gan: ' + money(ganLinea);
+      gan.classList.toggle('text-emerald-600', ganLinea >= 0);
+      gan.classList.toggle('text-rose-500', ganLinea < 0);
+      total += sub; gananciaTotal += ganLinea; filled++;
     });
     document.getElementById('total').textContent = money(total);
+    const ganTotal = document.getElementById('ganancia');
+    ganTotal.textContent = money(gananciaTotal);
+    ganTotal.classList.toggle('text-emerald-600', gananciaTotal >= 0);
+    ganTotal.classList.toggle('text-rose-500', gananciaTotal < 0);
     document.getElementById('btn-confirmar').disabled = invalid || filled === 0;
   }
 
